@@ -271,6 +271,103 @@ describe('game search endpoint', () => {
 	});
 });
 
+describe('game discovery endpoint', () => {
+	it('returns the top Playing and Most Wishlisted Upcoming games in PopScore order', async () => {
+		const cache = stubCache();
+		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.includes('oauth2/token')) {
+				return Response.json({ access_token: 'discover-token', expires_in: 3600 });
+			}
+			if (url.endsWith('/popularity_primitives')) {
+				const query = String(init?.body);
+				if (query.includes('popularity_type = 3')) {
+					expect(query).toContain('sort value desc; limit 500;');
+					if (query.includes('offset 0;')) {
+						return Response.json(
+							Array.from({ length: 500 }, (_, index) => ({
+								game_id: 1000 + index,
+								popularity_type: 3,
+								value: 1000 - index,
+							})),
+						);
+					}
+					expect(query).toContain('offset 500;');
+					return Response.json([
+						{ game_id: 42, popularity_type: 3, value: 9.5 },
+						{ game_id: 43, popularity_type: 3, value: 8.5 },
+					]);
+				}
+				expect(query).toContain('where popularity_type = 10;');
+				return Response.json([
+					{ game_id: 44, popularity_type: 10, value: 7.5 },
+					{ game_id: 42, popularity_type: 10, value: 6.5 },
+				]);
+			}
+			expect(url.endsWith('/games')).toBe(true);
+			const query = String(init?.body);
+			if (query.includes('first_release_date >')) {
+				expect(query).toContain('limit 500;');
+				if (query.includes('1000')) return Response.json([]);
+				return Response.json([
+					{
+						id: 42,
+						name: 'Old evergreen game',
+						first_release_date: Math.floor(Date.now() / 1000) - 5 * 31 * 24 * 60 * 60,
+					},
+					{
+						id: 43,
+						name: 'Recent game',
+						first_release_date: Math.floor(Date.now() / 1000),
+					},
+				]);
+			}
+			expect(query).toContain('where id = (44,42);');
+			return Response.json([{ id: 44, name: 'Anticipated second' }, { id: 42, name: 'Anticipated first' }]);
+		});
+		vi.stubGlobal('fetch', fetchMock);
+
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/games/discover'),
+			{ ...testEnv, TWITCH_CLIENT_ID: 'discover-test' },
+			createExecutionContext(),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			popular: [{ id: 43, name: 'Recent game', first_release_date: expect.any(Number) }],
+			anticipated: [
+				{ id: 44, name: 'Anticipated second' },
+				{ id: 42, name: 'Anticipated first' },
+			],
+		});
+		expect(response.headers.get('Cache-Control')).toBe('public, max-age=60, s-maxage=300');
+		expect(cache.put).toHaveBeenCalledOnce();
+	});
+
+	it('rejects discovery query parameters and non-GET requests without calling IGDB', async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+
+		const queryResponse = await worker.fetch(
+			new IncomingRequest('https://example.com/games/discover?limit=20'),
+			testEnv,
+			createExecutionContext(),
+		);
+		expect(queryResponse.status).toBe(400);
+
+		const methodResponse = await worker.fetch(
+			new IncomingRequest('https://example.com/games/discover', { method: 'POST' }),
+			testEnv,
+			createExecutionContext(),
+		);
+		expect(methodResponse.status).toBe(405);
+		expect(methodResponse.headers.get('Allow')).toBe('GET');
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+});
+
 describe('game detail endpoint', () => {
 	it('fetches a game by ID using a fixed field selection', async () => {
 		stubCache();

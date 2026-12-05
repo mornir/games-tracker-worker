@@ -1,5 +1,5 @@
 import type { Env } from './types';
-import { getGame, searchGames } from './services/games';
+import { discoverGames, getGame, searchGames } from './services/games';
 import { cachedGet, jsonResponse } from './utils/http';
 
 const MAX_SEARCH_LENGTH = 100;
@@ -61,6 +61,24 @@ export async function routeRequest(request: Request, env: Env): Promise<Response
 			} catch (error) {
 				console.error('IGDB game search failed', error);
 				return jsonResponse({ error: 'Unable to complete the IGDB game search' }, 502);
+			}
+		});
+	}
+
+	if (url.pathname === '/games/discover') {
+		if (request.method !== 'GET') return methodNotAllowed('GET');
+		if (url.search) {
+			return jsonResponse({ error: 'Game discovery does not accept query parameters' }, 400);
+		}
+		if (!isConfigured(env)) return jsonResponse({ error: 'Game service is not configured' }, 500);
+
+		return cachedGet(request, async () => {
+			try {
+				const discoveries = await discoverGames(env);
+				return jsonResponse(discoveries, 200, 'public, max-age=60, s-maxage=300');
+			} catch (error) {
+				console.error('IGDB game discovery failed', error);
+				return jsonResponse({ error: 'Unable to retrieve game discoveries' }, 502);
 			}
 		});
 	}

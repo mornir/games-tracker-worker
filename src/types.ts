@@ -22,3 +22,9 @@ export interface GameTimeToBeatRecord {
 	completely?: number | null;
 	count?: number | null;
 }
+
+export interface PopularityPrimitive {
+	game_id: number;
+	popularity_type: number;
+	value: number;
+}

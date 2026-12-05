@@ -1,4 +1,9 @@
-import type { Env, Game, GameTimeToBeatRecord } from '../types';
+import type {
+	Env,
+	Game,
+	GameTimeToBeatRecord,
+	PopularityPrimitive,
+} from '../types';
 
 let cachedToken: { clientId: string; value: string; expiresAt: number } | undefined;
 let tokenRequest: { clientId: string; promise: Promise<string> } | undefined;
@@ -92,8 +97,24 @@ function isGameTimeToBeat(value: unknown): value is GameTimeToBeatRecord {
 	);
 }
 
+function isPopularityPrimitive(value: unknown): value is PopularityPrimitive {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		'game_id' in value &&
+		typeof value.game_id === 'number' &&
+		Number.isSafeInteger(value.game_id) &&
+		'popularity_type' in value &&
+		typeof value.popularity_type === 'number' &&
+		Number.isSafeInteger(value.popularity_type) &&
+		'value' in value &&
+		typeof value.value === 'number' &&
+		Number.isFinite(value.value)
+	);
+}
+
 async function queryIGDB<T>(
-	path: 'games' | 'game_time_to_beats',
+	path: 'games' | 'game_time_to_beats' | 'popularity_primitives',
 	query: string,
 	env: Env,
 	isValidResult: (value: unknown) => value is T,
@@ -139,4 +160,12 @@ export function queryGameTimeToBeats(
 	env: Env,
 ): Promise<GameTimeToBeatRecord[]> {
 	return queryIGDB(path, query, env, isGameTimeToBeat);
+}
+
+export function queryPopularityPrimitives(
+	path: 'popularity_primitives',
+	query: string,
+	env: Env,
+): Promise<PopularityPrimitive[]> {
+	return queryIGDB(path, query, env, isPopularityPrimitive);
 }

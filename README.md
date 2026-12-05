@@ -31,6 +31,11 @@ Start the local Worker with `pnpm run dev`.
   with exact title matches first, returning `{ "games": [...] }`. Duplicate
   games are removed by ID, and results from any successful search are returned
   if another search fails.
+- `GET /games/discover` returns `{ "popular": [...], "anticipated": [...] }`,
+  with up to 10 games in each list. Popular games are ranked by IGDB's "Playing"
+  PopScore primitive and limited to games released within the last four months;
+  anticipated games are ranked by "Most Wishlisted Upcoming." IGDB PopScore
+  data is updated every 24 hours.
 - `GET /games/123` returns `{ "game": {...} }` with detailed game information,
   including a `time_to_beat` object with `hastily`, `normally`, and
   `completely` estimates in seconds and a submission `count`. The property is
