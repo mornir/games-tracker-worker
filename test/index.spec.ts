@@ -438,6 +438,170 @@ describe('game detail endpoint', () => {
 	});
 });
 
+describe('discover endpoint', () => {
+	const recommendations = [
+		{ name: 'Recommendation One', reason: 'Reason one.' },
+		{ name: 'Recommendation Two', reason: 'Reason two.' },
+		{ name: 'Recommendation Three', reason: 'Reason three.' },
+		{ name: 'Recommendation Four', reason: 'Reason four.' },
+		{ name: 'Recommendation Five', reason: 'Reason five.' },
+	];
+	const library = {
+		games: [
+			{
+				title: 'Highly Rated RPG',
+				genres: ['Role-playing (RPG)'],
+				status: 'BEAT',
+				userRating: 'amazing',
+				summary: 'A story-rich role-playing game.',
+			},
+		],
+	};
+
+	function stubOpenAIResponse(output: unknown) {
+		const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+			Response.json({ output_text: JSON.stringify(output) }),
+		);
+		vi.stubGlobal('fetch', fetchMock);
+		return fetchMock;
+	}
+
+	it('returns five personalized recommendations using the OpenAI Responses API', async () => {
+		const fetchMock = stubOpenAIResponse({ recommendations });
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(library),
+			}),
+			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+			createExecutionContext(),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ recommendations });
+		expect(response.headers.get('Cache-Control')).toBe('no-store');
+		expect(fetchMock).toHaveBeenCalledOnce();
+
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(String(url)).toBe('https://api.openai.com/v1/responses');
+		const requestBody = JSON.parse(String(init?.body));
+		expect(requestBody).toMatchObject({
+			model: 'gpt-4.1-mini',
+			text: { format: { type: 'json_schema', name: 'game_recommendations', strict: true } },
+		});
+		expect(requestBody.input).toContain('Highly Rated RPG');
+		expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-openai-key');
+	});
+
+	it('rejects invalid JSON and malformed or empty libraries without calling OpenAI', async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+
+		for (const body of ['{', JSON.stringify({ games: [] }), JSON.stringify({ games: [{ title: '' }] })]) {
+			const response = await worker.fetch(
+				new IncomingRequest('https://example.com/discover', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body,
+				}),
+				{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+				createExecutionContext(),
+			);
+			expect(response.status).toBe(400);
+			expect(await response.json()).toHaveProperty('error');
+		}
+
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('requires a JSON request and the OpenAI API key', async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+
+		const invalidContentType = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', {
+				method: 'POST',
+				body: JSON.stringify(library),
+			}),
+			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+			createExecutionContext(),
+		);
+		expect(invalidContentType.status).toBe(415);
+
+		const missingKey = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(library),
+			}),
+			testEnv,
+			createExecutionContext(),
+		);
+		expect(missingKey.status).toBe(500);
+		expect(await missingKey.json()).toEqual({ error: 'Discover service is not configured' });
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('rejects recommendations already owned or malformed by the model', async () => {
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const response = { recommendations: [...recommendations] };
+		response.recommendations[0] = {
+			name: 'highly rated rpg',
+			reason: 'You liked this game.',
+		};
+		stubOpenAIResponse(response);
+
+		const result = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(library),
+			}),
+			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+			createExecutionContext(),
+		);
+
+		expect(result.status).toBe(502);
+		expect(await result.json()).toEqual({ error: 'Unable to generate game recommendations' });
+		expect(errorSpy).toHaveBeenCalledWith(
+			'OpenAI game recommendations failed',
+			expect.any(Error),
+		);
+	});
+
+	it('returns a JSON error for unsupported methods and OpenAI failures', async () => {
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const unsupportedMethod = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', { method: 'GET' }),
+			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+			createExecutionContext(),
+		);
+		expect(unsupportedMethod.status).toBe(405);
+		expect(unsupportedMethod.headers.get('Allow')).toBe('POST');
+
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+				Response.json({ error: { message: 'Bad request' } }, { status: 400 }),
+			),
+		);
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(library),
+			}),
+			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+			createExecutionContext(),
+		);
+
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({ error: 'Unable to generate game recommendations' });
+		expect(errorSpy).toHaveBeenCalledWith('OpenAI game recommendations failed', expect.any(Error));
+	});
+});
+
 it('keeps the existing health endpoint response', async () => {
 	const response = await SELF.fetch('https://example.com/health');
 	expect(response.status).toBe(200);

@@ -1,4 +1,5 @@
 import type { Env } from './types';
+import { discoverGames, parseLibrary } from './services/discover';
 import { getGame, searchGames } from './services/games';
 import { cachedGet, jsonResponse } from './utils/http';
 
@@ -12,10 +13,7 @@ function isConfigured(env: Env): boolean {
 }
 
 function getSearchQuery(url: URL): string | Response {
-	if (
-		url.searchParams.getAll('q').length !== 1 ||
-		[...url.searchParams.keys()].some((key) => key !== 'q')
-	) {
+	if (url.searchParams.getAll('q').length !== 1 || [...url.searchParams.keys()].some((key) => key !== 'q')) {
 		return jsonResponse({ error: 'Only one q parameter is supported' }, 400);
 	}
 
@@ -28,10 +26,7 @@ function getSearchQuery(url: URL): string | Response {
 	}
 	const query = rawQuery.trim().replace(/\s+/g, ' ');
 	if (query.length > MAX_SEARCH_LENGTH) {
-		return jsonResponse(
-			{ error: `Search query must be ${MAX_SEARCH_LENGTH} characters or fewer` },
-			400,
-		);
+		return jsonResponse({ error: `Search query must be ${MAX_SEARCH_LENGTH} characters or fewer` }, 400);
 	}
 
 	return query;
@@ -63,6 +58,39 @@ export async function routeRequest(request: Request, env: Env): Promise<Response
 				return jsonResponse({ error: 'Unable to complete the IGDB game search' }, 502);
 			}
 		});
+	}
+
+	if (url.pathname === '/discover') {
+		if (request.method !== 'POST') return methodNotAllowed('POST');
+
+		const contentType = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+		if (contentType !== 'application/json' && !contentType?.endsWith('+json')) {
+			return jsonResponse({ error: 'Content-Type must be application/json' }, 415);
+		}
+
+		let payload: unknown;
+		try {
+			payload = await request.json();
+		} catch {
+			return jsonResponse({ error: 'Request body must be valid JSON' }, 400);
+		}
+
+		const games = parseLibrary(payload);
+		if (!games) {
+			return jsonResponse({ error: 'Request body must contain a n^on-empty games array with titled games' }, 400);
+		}
+		if (!env.OPENAI_API_KEY) {
+			console.error('OPENAI_API_KEY must be configured');
+			return jsonResponse({ error: 'Discover service is not configured' }, 500);
+		}
+
+		try {
+			const recommendations = await discoverGames(games, env.OPENAI_API_KEY);
+			return jsonResponse({ recommendations }, 200);
+		} catch (error) {
+			console.error('OpenAI game recommendations failed', error);
+			return jsonResponse({ error: 'Unable to generate game recommendations' }, 502);
+		}
 	}
 
 	const gameMatch = /^\/games\/([^/]+)$/.exec(url.pathname);
