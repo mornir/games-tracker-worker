@@ -4,6 +4,7 @@ import worker from '../src/index';
 
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 const testEnv = {
+	OPENAI_API_KEY: 'test-openai-key',
 	TWITCH_CLIENT_ID: 'test-client',
 	TWITCH_CLIENT_SECRET: 'test-secret',
 };
@@ -516,7 +517,7 @@ describe('discover endpoint', () => {
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(library),
 			}),
-			testEnv,
+			{ ...testEnv, OPENAI_API_KEY: '' },
 			createExecutionContext(),
 		);
 		expect(missingKey.status).toBe(500);
