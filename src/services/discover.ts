@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import type { Env } from '../types';
+import { getIgdbMcpAccessToken } from './igdb-mcp';
 
 const MAX_SUMMARY_LENGTH = 500;
 
@@ -151,6 +152,7 @@ function parseRecommendations(output: string): RecommendationParseResult {
 }
 
 export async function discoverGames(games: LibraryGame[], env: Env): Promise<Recommendation[]> {
+	const accessToken = await getIgdbMcpAccessToken(env);
 	const openai = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 	const response = await openai.responses.create({
 		model: 'gpt-6-luna',
@@ -162,7 +164,7 @@ export async function discoverGames(games: LibraryGame[], env: Env): Promise<Rec
 				server_url: 'https://mcp.igdb.com/mcp',
 				allowed_tools: ['search'],
 				require_approval: 'never',
-				authorization: env.IGDB_MCP_ACCESS_TOKEN,
+				authorization: accessToken,
 				headers: {
 					'client-id': env.IGDB_MCP_CLIENT_ID,
 				},

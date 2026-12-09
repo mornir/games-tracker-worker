@@ -1,6 +1,6 @@
 export interface Env extends Cloudflare.Env {
 	IGDB_MCP_CLIENT_ID: string;
-	IGDB_MCP_ACCESS_TOKEN: string;
+	IGDB_MCP_CLIENT_SECRET: string;
 }
 
 export interface Game {

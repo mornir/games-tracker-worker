@@ -12,7 +12,7 @@ The local `.dev.vars` file should contain the provided credentials:
 TWITCH_CLIENT_ID="your-client-id"
 TWITCH_CLIENT_SECRET="your-client-secret"
 IGDB_MCP_CLIENT_ID="your-igdb-mcp-client-id"
-IGDB_MCP_ACCESS_TOKEN="your-igdb-access-token"
+IGDB_MCP_CLIENT_SECRET="your-igdb-mcp-client-secret"
 OPENAI_API_KEY="your-openai-api-key"
 ```
 
@@ -23,7 +23,7 @@ credentials as Cloudflare secrets:
 pnpm exec wrangler secret put TWITCH_CLIENT_ID
 pnpm exec wrangler secret put TWITCH_CLIENT_SECRET
 pnpm exec wrangler secret put IGDB_MCP_CLIENT_ID
-pnpm exec wrangler secret put IGDB_MCP_ACCESS_TOKEN
+pnpm exec wrangler secret put IGDB_MCP_CLIENT_SECRET
 pnpm exec wrangler secret put OPENAI_API_KEY
 pnpm run deploy
 ```
@@ -64,10 +64,10 @@ Start the local Worker with `pnpm run dev`.
 
   The model searches IGDB for each recommendation; `gameId` is `null` when it
   cannot confidently identify a match. Configure `OPENAI_API_KEY`,
-  `IGDB_MCP_CLIENT_ID`, and `IGDB_MCP_ACCESS_TOKEN` as local `.dev.vars` values
-  or Cloudflare secrets. Invalid request bodies return `400`; missing
-  credentials return `500`; OpenAI, MCP, or invalid-recommendation errors
-  return `502`.
+  `IGDB_MCP_CLIENT_ID`, and `IGDB_MCP_CLIENT_SECRET` as local `.dev.vars`
+  values or Cloudflare secrets. The Worker fetches and caches MCP access tokens.
+  Invalid request bodies return `400`; missing credentials return `500`; OAuth,
+  OpenAI, MCP, or invalid-recommendation errors return `502`.
   Personalized responses are not cached.
 
 Successful game responses are cached for up to five minutes at the edge and one

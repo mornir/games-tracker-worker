@@ -83,8 +83,8 @@ export async function routeRequest(request: Request, env: Env): Promise<Response
 			console.error('OPENAI_API_KEY must be configured');
 			return jsonResponse({ error: 'Discover service is not configured' }, 500);
 		}
-		if (!env.IGDB_MCP_CLIENT_ID || !env.IGDB_MCP_ACCESS_TOKEN) {
-			console.error('IGDB_MCP_CLIENT_ID and IGDB_MCP_ACCESS_TOKEN must be configured');
+		if (!env.IGDB_MCP_CLIENT_ID || !env.IGDB_MCP_CLIENT_SECRET) {
+			console.error('IGDB_MCP_CLIENT_ID and IGDB_MCP_CLIENT_SECRET must be configured');
 			return jsonResponse({ error: 'Discover service is not configured' }, 500);
 		}
 
@@ -92,7 +92,7 @@ export async function routeRequest(request: Request, env: Env): Promise<Response
 			const recommendations = await discoverGames(games, env);
 			return jsonResponse({ recommendations }, 200);
 		} catch (error) {
-			console.error('OpenAI game recommendations failed', error);
+			console.error('Game discovery failed', error);
 			return jsonResponse({ error: 'Unable to generate game recommendations' }, 502);
 		}
 	}

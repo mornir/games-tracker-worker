@@ -8,7 +8,7 @@ const testEnv = {
 	TWITCH_CLIENT_ID: 'test-client',
 	TWITCH_CLIENT_SECRET: 'test-secret',
 	IGDB_MCP_CLIENT_ID: 'test-mcp-client',
-	IGDB_MCP_ACCESS_TOKEN: 'test-igdb-access-token',
+	IGDB_MCP_CLIENT_SECRET: 'test-mcp-secret',
 };
 
 function stubCache(cachedResponse?: Response) {
@@ -450,8 +450,16 @@ describe('discover endpoint', () => {
 	};
 
 	function stubOpenAIResponse(output: unknown) {
-		const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
-			Response.json({
+		const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+			if (String(input) === 'https://mcp-auth.igdb.com/oauth2/token') {
+				return Response.json({
+					access_token: 'test-mcp-access-token',
+					expires_in: 3600,
+					token_type: 'Bearer',
+				});
+			}
+
+			return Response.json({
 				output: [
 					{
 						id: 'msg_123',
@@ -461,8 +469,8 @@ describe('discover endpoint', () => {
 						content: [{ type: 'output_text', annotations: [], text: JSON.stringify(output) }],
 					},
 				],
-			}),
-		);
+			});
+		});
 		vi.stubGlobal('fetch', fetchMock);
 		return fetchMock;
 	}
@@ -482,9 +490,16 @@ describe('discover endpoint', () => {
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ recommendations });
 		expect(response.headers.get('Cache-Control')).toBe('no-store');
-		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 
-		const [url, init] = fetchMock.mock.calls[0];
+		const [tokenUrl, tokenInit] = fetchMock.mock.calls[0];
+		expect(String(tokenUrl)).toBe('https://mcp-auth.igdb.com/oauth2/token');
+		expect(new Headers(tokenInit?.headers).get('authorization')).toBe(
+			`Basic ${btoa('test-mcp-client:test-mcp-secret')}`,
+		);
+		expect(new URLSearchParams(String(tokenInit?.body)).get('grant_type')).toBe('client_credentials');
+
+		const [url, init] = fetchMock.mock.calls[1];
 		expect(String(url)).toBe('https://api.openai.com/v1/responses');
 		const requestBody = JSON.parse(String(init?.body));
 		expect(requestBody).toMatchObject({
@@ -510,7 +525,7 @@ describe('discover endpoint', () => {
 					server_url: 'https://mcp.igdb.com/mcp',
 					allowed_tools: ['search'],
 					require_approval: 'never',
-					authorization: 'test-igdb-access-token',
+					authorization: 'test-mcp-access-token',
 					headers: {
 						'client-id': 'test-mcp-client',
 					},
@@ -738,7 +753,7 @@ describe('discover endpoint', () => {
 
 		expect(response.status).toBe(502);
 		expect(await response.json()).toEqual({ error: 'Unable to generate game recommendations' });
-		expect(errorSpy).toHaveBeenCalledWith('OpenAI game recommendations failed', expect.any(Error));
+		expect(errorSpy).toHaveBeenCalledWith('Game discovery failed', expect.any(Error));
 	});
 });
 
