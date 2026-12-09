@@ -1,4 +1,7 @@
-export type Env = Cloudflare.Env;
+export interface Env extends Cloudflare.Env {
+	IGDB_MCP_CLIENT_ID: string;
+	IGDB_MCP_ACCESS_TOKEN: string;
+}
 
 export interface Game {
 	id: number;

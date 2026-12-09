@@ -7,6 +7,8 @@ const testEnv = {
 	OPENAI_API_KEY: 'test-openai-key',
 	TWITCH_CLIENT_ID: 'test-client',
 	TWITCH_CLIENT_SECRET: 'test-secret',
+	IGDB_MCP_CLIENT_ID: 'test-mcp-client',
+	IGDB_MCP_ACCESS_TOKEN: 'test-igdb-access-token',
 };
 
 function stubCache(cachedResponse?: Response) {
@@ -412,11 +414,11 @@ describe('game detail endpoint', () => {
 
 describe('discover endpoint', () => {
 	const recommendations = [
-		{ name: 'Recommendation One', reason: 'Reason one.' },
-		{ name: 'Recommendation Two', reason: 'Reason two.' },
-		{ name: 'Recommendation Three', reason: 'Reason three.' },
-		{ name: 'Recommendation Four', reason: 'Reason four.' },
-		{ name: 'Recommendation Five', reason: 'Reason five.' },
+		{ name: 'Recommendation One', gameId: 101, reason: 'Reason one.' },
+		{ name: 'Recommendation Two', gameId: 102, reason: 'Reason two.' },
+		{ name: 'Recommendation Three', gameId: null, reason: 'Reason three.' },
+		{ name: 'Recommendation Four', gameId: 104, reason: 'Reason four.' },
+		{ name: 'Recommendation Five', gameId: 105, reason: 'Reason five.' },
 	];
 	const candidates = recommendations.map((recommendation) => ({
 		...recommendation,
@@ -495,12 +497,26 @@ describe('discover endpoint', () => {
 					schema: {
 						properties: {
 							recommendations: {
-								items: { required: ['name', 'reason', 'similar_to_disliked_games'] },
+								items: { required: ['name', 'gameId', 'reason', 'similar_to_disliked_games'] },
 							},
 						},
 					},
 				},
 			},
+			tools: [
+				{
+					type: 'mcp',
+					server_label: 'igdb',
+					server_url: 'https://mcp.igdb.com/mcp',
+					allowed_tools: ['search'],
+					require_approval: 'never',
+					authorization: 'test-igdb-access-token',
+					headers: {
+						'client-id': 'test-mcp-client',
+					},
+				},
+			],
+			tool_choice: { type: 'mcp', server_label: 'igdb', name: 'search' },
 		});
 		const modelInput = JSON.parse(requestBody.input);
 		expect(modelInput.library_preferences.strongly_liked_games[0]).toMatchObject({
@@ -521,6 +537,7 @@ describe('discover endpoint', () => {
 		expect(requestBody.instructions).toContain('Suggest 10 distinct game recommendations');
 		expect(requestBody.instructions).toContain('hard negative constraints');
 		expect(requestBody.instructions).toContain('similar_to_disliked_games');
+		expect(requestBody.instructions).toContain('Never guess an IGDB ID');
 		expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-openai-key');
 	});
 
@@ -578,12 +595,13 @@ describe('discover endpoint', () => {
 			{
 				name: 'highly rated rpg',
 				reason: 'The model selected a game already in the library.',
+				gameId: 101,
 				similar_to_disliked_games: false,
 			},
-			candidates[0],
-			candidates[0],
-			candidates[1],
-			candidates[2],
+			{ ...candidates[0], gameId: 101 },
+			{ ...candidates[0], gameId: 101 },
+			{ ...candidates[1], gameId: 102 },
+			{ ...candidates[2], gameId: null },
 		];
 		stubOpenAIResponse({
 			recommendations: modelRecommendations,
@@ -601,7 +619,7 @@ describe('discover endpoint', () => {
 
 		expect(result.status).toBe(200);
 		expect(await result.json()).toEqual({
-			recommendations: modelRecommendations.map(({ name, reason }) => ({ name, reason })),
+			recommendations: modelRecommendations.map(({ name, gameId, reason }) => ({ name, gameId, reason })),
 		});
 	});
 
@@ -611,6 +629,7 @@ describe('discover endpoint', () => {
 				{
 					name: 'Survival Crafting Clone',
 					reason: 'It shares the core survival and crafting loop.',
+					gameId: null,
 					similar_to_disliked_games: true,
 				},
 				...candidates,
@@ -654,6 +673,7 @@ describe('discover endpoint', () => {
 				{
 					name: 'Survival Crafting Clone',
 					reason: 'It shares the core survival and crafting loop.',
+					gameId: null,
 					similar_to_disliked_games: true,
 				},
 			],
