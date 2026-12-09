@@ -40,7 +40,11 @@ Start the local Worker with `pnpm run dev`.
   endpoint returns a JSON `404` error if the game does not exist.
 - `POST /discover` accepts a GamePlaylist library export JSON body with a
   non-empty `games` array. It uses the library's ratings and game details to
-  generate five recommendations, excluding games already in the library:
+  ask for ten recommendations and returns all eligible recommendations the AI
+  provides, even if there are fewer than ten. Recommendations similar to
+  disliked games are omitted. If none are available, it returns
+  `{ "recommendations": [] }`; the Android app can display “No recommendation
+  could be found.”
 
   ```json
   {
@@ -48,22 +52,6 @@ Start the local Worker with `pnpm run dev`.
       {
         "name": "Example Game",
         "reason": "You rated several choice-driven RPGs highly, and this is known for its branching story."
-      },
-      {
-        "name": "Another Example",
-        "reason": "Its exploration-focused design aligns with games you rated highly."
-      },
-      {
-        "name": "Third Example",
-        "reason": "It shares themes and mechanics with several completed favorites."
-      },
-      {
-        "name": "Fourth Example",
-        "reason": "Its genre and platform match patterns in your highly rated games."
-      },
-      {
-        "name": "Fifth Example",
-        "reason": "Its story and gameplay fit the preferences shown in your library."
       }
     ]
   }

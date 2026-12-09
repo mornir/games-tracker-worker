@@ -418,15 +418,32 @@ describe('discover endpoint', () => {
 		{ name: 'Recommendation Four', reason: 'Reason four.' },
 		{ name: 'Recommendation Five', reason: 'Reason five.' },
 	];
+	const candidates = recommendations.map((recommendation) => ({
+		...recommendation,
+		similar_to_disliked_games: false,
+	}));
 	const library = {
 		games: [
 			{
 				title: 'Highly Rated RPG',
 				genres: ['Role-playing (RPG)'],
 				status: 'BEAT',
-				userRating: 'amazing',
+				userRating: 'loved',
 				summary: 'A story-rich role-playing game.',
 			},
+			{
+				title: 'Disliked Survival Game',
+				genres: ['Survival', 'Crafting'],
+				status: 'QUIT',
+				userRating: 'disliked',
+				summary: 'A harsh survival game focused on crafting and resource scarcity.',
+			},
+			{
+				title: 'Mixed Strategy Game',
+				genres: ['Strategy'],
+				userRating: 'mixed',
+			},
+			{ title: 'Unrated Puzzle Game', genres: ['Puzzle'] },
 		],
 	};
 
@@ -448,8 +465,8 @@ describe('discover endpoint', () => {
 		return fetchMock;
 	}
 
-	it('returns five personalized recommendations using the OpenAI Responses API', async () => {
-		const fetchMock = stubOpenAIResponse({ recommendations });
+	it('returns OpenAI recommendations and requests ten games', async () => {
+		const fetchMock = stubOpenAIResponse({ recommendations: candidates });
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
 				method: 'POST',
@@ -469,10 +486,36 @@ describe('discover endpoint', () => {
 		expect(String(url)).toBe('https://api.openai.com/v1/responses');
 		const requestBody = JSON.parse(String(init?.body));
 		expect(requestBody).toMatchObject({
-			model: 'gpt-4.1-mini',
-			text: { format: { type: 'json_schema', name: 'game_recommendations', strict: true } },
+			model: 'gpt-6-luna',
+			text: {
+				format: {
+					type: 'json_schema',
+					name: 'game_recommendations',
+					strict: true,
+					schema: {
+						properties: {
+							recommendations: {
+								items: { required: ['name', 'reason', 'similar_to_disliked_games'] },
+							},
+						},
+					},
+				},
+			},
 		});
-		expect(requestBody.input).toContain('Highly Rated RPG');
+		const modelInput = JSON.parse(requestBody.input);
+		expect(modelInput.library_preferences.strongly_liked_games[0]).toMatchObject({
+			title: 'Highly Rated RPG',
+			userRating: 'loved',
+		});
+		expect(modelInput.library_preferences.disliked_games[0]).toMatchObject({
+			title: 'Disliked Survival Game',
+			userRating: 'disliked',
+		});
+		expect(modelInput.library_preferences.mixed_games[0].title).toBe('Mixed Strategy Game');
+		expect(modelInput.library_preferences.unrated_games[0].title).toBe('Unrated Puzzle Game');
+		expect(requestBody.instructions).toContain('Suggest 10 distinct game recommendations');
+		expect(requestBody.instructions).toContain('hard negative constraints');
+		expect(requestBody.instructions).toContain('similar_to_disliked_games');
 		expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-openai-key');
 	});
 
@@ -525,9 +568,20 @@ describe('discover endpoint', () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it('filters owned model candidates and returns five library-safe recommendations', async () => {
+	it('passes through owned and repeated titles as returned by the model', async () => {
+		const modelRecommendations = [
+			{
+				name: 'highly rated rpg',
+				reason: 'The model selected a game already in the library.',
+				similar_to_disliked_games: false,
+			},
+			candidates[0],
+			candidates[0],
+			candidates[1],
+			candidates[2],
+		];
 		stubOpenAIResponse({
-			recommendations: [{ name: 'highly rated rpg', reason: 'You liked this game.' }, ...recommendations],
+			recommendations: modelRecommendations,
 		});
 
 		const result = await worker.fetch(
@@ -541,12 +595,22 @@ describe('discover endpoint', () => {
 		);
 
 		expect(result.status).toBe(200);
-		expect(await result.json()).toEqual({ recommendations });
+		expect(await result.json()).toEqual({
+			recommendations: modelRecommendations.map(({ name, reason }) => ({ name, reason })),
+		});
 	});
 
-	it('logs a specific reason when OpenAI returns too few library-safe recommendations', async () => {
-		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		stubOpenAIResponse({ recommendations: recommendations.slice(0, 4) });
+	it('filters candidates the model marks as similar to disliked games', async () => {
+		stubOpenAIResponse({
+			recommendations: [
+				{
+					name: 'Survival Crafting Clone',
+					reason: 'It shares the core survival and crafting loop.',
+					similar_to_disliked_games: true,
+				},
+				...candidates,
+			],
+		});
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
@@ -558,14 +622,67 @@ describe('discover endpoint', () => {
 			createExecutionContext(),
 		);
 
-		expect(response.status).toBe(502);
-		expect(errorSpy).toHaveBeenCalledWith(
-			'OpenAI game recommendations failed',
-			expect.objectContaining({
-				message:
-					'OpenAI returned invalid game recommendations: response contained only 4 unique recommendations not already in the library; expected 5',
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ recommendations });
+	});
+
+	it('returns fewer than ten eligible recommendations without treating them as an error', async () => {
+		stubOpenAIResponse({ recommendations: candidates.slice(0, 4) });
+
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(library),
 			}),
+			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+			createExecutionContext(),
 		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ recommendations: recommendations.slice(0, 4) });
+	});
+
+	it('returns an empty recommendations array when the model has no eligible recommendations', async () => {
+		stubOpenAIResponse({
+			recommendations: [
+				{
+					name: 'Survival Crafting Clone',
+					reason: 'It shares the core survival and crafting loop.',
+					similar_to_disliked_games: true,
+				},
+			],
+		});
+
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(library),
+			}),
+			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+			createExecutionContext(),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ recommendations: [] });
+	});
+
+	it('returns an empty recommendations array when the model recommends no games', async () => {
+		stubOpenAIResponse({ recommendations: [] });
+
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/discover', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(library),
+			}),
+			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
+			createExecutionContext(),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ recommendations: [] });
 	});
 
 	it('returns a JSON error for unsupported methods and OpenAI failures', async () => {
