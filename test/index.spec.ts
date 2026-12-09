@@ -505,14 +505,19 @@ describe('discover endpoint', () => {
 		const modelInput = JSON.parse(requestBody.input);
 		expect(modelInput.library_preferences.strongly_liked_games[0]).toMatchObject({
 			title: 'Highly Rated RPG',
-			userRating: 'loved',
 		});
 		expect(modelInput.library_preferences.disliked_games[0]).toMatchObject({
 			title: 'Disliked Survival Game',
-			userRating: 'disliked',
 		});
 		expect(modelInput.library_preferences.mixed_games[0].title).toBe('Mixed Strategy Game');
 		expect(modelInput.library_preferences.unrated_games[0].title).toBe('Unrated Puzzle Game');
+		for (const category of Object.values(modelInput.library_preferences) as Record<string, unknown>[][]) {
+			for (const game of category) {
+				expect(Object.keys(game).sort()).toEqual(
+					Object.keys(game).filter((key) => ['title', 'genres', 'developer', 'summary'].includes(key)).sort(),
+				);
+			}
+		}
 		expect(requestBody.instructions).toContain('Suggest 10 distinct game recommendations');
 		expect(requestBody.instructions).toContain('hard negative constraints');
 		expect(requestBody.instructions).toContain('similar_to_disliked_games');

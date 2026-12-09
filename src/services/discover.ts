@@ -25,13 +25,9 @@ const RECOMMENDATION_SCHEMA = {
 
 interface LibraryGame {
 	title: string;
-	releaseYear?: number;
 	genres?: string[];
-	platforms?: string[];
 	developer?: string;
 	summary?: string;
-	igdbRating?: number;
-	status?: string;
 	userRating?: string;
 }
 
@@ -55,16 +51,11 @@ function getLibraryGame(value: unknown): LibraryGame | null {
 	}
 
 	const genres = getStringArray(value.genres);
-	const platforms = getStringArray(value.platforms);
 	return {
 		title: value.title.trim(),
-		...(typeof value.releaseYear === 'number' && Number.isFinite(value.releaseYear) ? { releaseYear: value.releaseYear } : {}),
 		...(genres ? { genres } : {}),
-		...(platforms ? { platforms } : {}),
 		...(typeof value.developer === 'string' ? { developer: value.developer } : {}),
 		...(typeof value.summary === 'string' ? { summary: value.summary.slice(0, MAX_SUMMARY_LENGTH) } : {}),
-		...(typeof value.igdbRating === 'number' && Number.isFinite(value.igdbRating) ? { igdbRating: value.igdbRating } : {}),
-		...(typeof value.status === 'string' ? { status: value.status } : {}),
 		...(typeof value.userRating === 'string' ? { userRating: value.userRating } : {}),
 	};
 }
@@ -79,11 +70,20 @@ export function parseLibrary(value: unknown): LibraryGame[] | null {
 }
 
 function getRecommendationProfile(games: LibraryGame[]) {
+	const toRecommendationGame = (game: LibraryGame) => ({
+		title: game.title,
+		...(game.genres ? { genres: game.genres } : {}),
+		...(game.developer ? { developer: game.developer } : {}),
+		...(game.summary ? { summary: game.summary } : {}),
+	});
+
 	return {
-		strongly_liked_games: games.filter((game) => game.userRating === 'loved' || game.userRating === 'liked'),
-		disliked_games: games.filter((game) => game.userRating === 'disliked'),
-		mixed_games: games.filter((game) => game.userRating === 'mixed'),
-		unrated_games: games.filter((game) => !['loved', 'liked', 'disliked', 'mixed'].includes(game.userRating ?? '')),
+		strongly_liked_games: games.filter((game) => game.userRating === 'loved' || game.userRating === 'liked').map(toRecommendationGame),
+		disliked_games: games.filter((game) => game.userRating === 'disliked').map(toRecommendationGame),
+		mixed_games: games.filter((game) => game.userRating === 'mixed').map(toRecommendationGame),
+		unrated_games: games
+			.filter((game) => !['loved', 'liked', 'disliked', 'mixed'].includes(game.userRating ?? ''))
+			.map(toRecommendationGame),
 	};
 }
 
