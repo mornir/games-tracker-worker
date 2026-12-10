@@ -13,6 +13,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function getBasicAuthorization(clientId: string, clientSecret: string): string {
+	const bytes = new TextEncoder().encode(`${clientId}:${clientSecret}`);
+	let binary = '';
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return `Basic ${btoa(binary)}`;
+}
+
 export async function getIgdbMcpAccessToken(
 	env: Pick<Env, 'IGDB_MCP_CLIENT_ID' | 'IGDB_MCP_CLIENT_SECRET'>,
 ): Promise<string> {
@@ -32,11 +39,10 @@ export async function getIgdbMcpAccessToken(
 	}
 
 	const pending = (async () => {
-		const credentials = btoa(`${env.IGDB_MCP_CLIENT_ID}:${env.IGDB_MCP_CLIENT_SECRET}`);
 		const response = await fetch(TOKEN_URL, {
 			method: 'POST',
 			headers: {
-				Authorization: `Basic ${credentials}`,
+				Authorization: getBasicAuthorization(env.IGDB_MCP_CLIENT_ID, env.IGDB_MCP_CLIENT_SECRET),
 				'Content-Type': 'application/x-www-form-urlencoded',
 				Accept: 'application/json',
 			},
@@ -61,11 +67,12 @@ export async function getIgdbMcpAccessToken(
 			throw new Error('IGDB MCP OAuth response did not contain a valid bearer token and expiry');
 		}
 
+		const lifetimeMs = data.expires_in * 1000;
 		cachedToken = {
 			clientId: env.IGDB_MCP_CLIENT_ID,
 			clientSecret: env.IGDB_MCP_CLIENT_SECRET,
 			value: data.access_token,
-			expiresAt: Date.now() + Math.max(1, data.expires_in - 60) * 1000,
+			expiresAt: Date.now() + lifetimeMs - Math.min(60_000, lifetimeMs * 0.1),
 		};
 		return data.access_token;
 	})();
