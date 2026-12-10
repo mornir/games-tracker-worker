@@ -1,7 +1,7 @@
-import { routeRequest } from './routes';
+import { routeRequest } from './routes'
 
 const worker: { fetch: ExportedHandlerFetchHandler<Env> } = {
 	fetch: routeRequest,
-};
+}
 
-export default worker;
+export default worker

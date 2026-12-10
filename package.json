@@ -18,5 +18,11 @@
 	},
 	"dependencies": {
 		"openai": "^7.71.0"
-	}
+	},
+	"prettier": {
+		"semi": false,
+		"singleQuote": true,
+		"trailingComma": "es5"
+	},
+	"packageManager": "pnpm@12.6.0"
 }

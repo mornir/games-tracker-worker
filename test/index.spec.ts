@@ -1,65 +1,67 @@
-import { createExecutionContext, SELF } from 'cloudflare:test';
-import { afterEach, describe, it, expect, vi } from 'vitest';
-import worker from '../src/index';
+import { createExecutionContext, SELF } from 'cloudflare:test'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import worker from '../src/index'
 
-const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
+const IncomingRequest = Request<unknown, IncomingRequestCfProperties>
 const testEnv = {
 	OPENAI_API_KEY: 'test-openai-key',
 	TWITCH_CLIENT_ID: 'test-client',
 	TWITCH_CLIENT_SECRET: 'test-secret',
 	IGDB_MCP_CLIENT_ID: 'test-mcp-client',
 	IGDB_MCP_CLIENT_SECRET: 'test-mcp-secret',
-};
+}
 
 function stubCache(cachedResponse?: Response) {
 	const cache = {
 		match: vi.fn(async () => cachedResponse?.clone()),
 		put: vi.fn(async () => undefined),
-	};
-	vi.stubGlobal('caches', { default: cache });
-	return cache;
+	}
+	vi.stubGlobal('caches', { default: cache })
+	return cache
 }
 
 afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
+	vi.unstubAllGlobals()
+	vi.restoreAllMocks()
+})
 
 describe('game search endpoint', () => {
 	it('puts exact title matches first, then merges slug and relevance results by ID', async () => {
-		const cache = stubCache();
-		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url.includes('oauth2/token')) {
-				return Response.json({ access_token: 'test-token', expires_in: 3600 });
-			}
+		const cache = stubCache()
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
+					return Response.json({ access_token: 'test-token', expires_in: 3600 })
+				}
 
-			const query = String(init?.body);
-			return Response.json(
-				query.startsWith('where name =')
-					? [
-							{ id: 2, name: 'Exact title match' },
-							{ id: 4, name: 'Another exact title match' },
-						]
-					: query.startsWith('where slug')
-						? [{ id: 5, name: 'Slug match' }]
-						: query.startsWith('search')
-							? [
-									{ id: 1, name: 'Relevant' },
-									{ id: 2, name: 'Also relevant' },
-								]
-							: [],
-			);
-		});
-		vi.stubGlobal('fetch', fetchMock);
+				const query = String(init?.body)
+				return Response.json(
+					query.startsWith('where name =')
+						? [
+								{ id: 2, name: 'Exact title match' },
+								{ id: 4, name: 'Another exact title match' },
+							]
+						: query.startsWith('where slug')
+							? [{ id: 5, name: 'Slug match' }]
+							: query.startsWith('search')
+								? [
+										{ id: 1, name: 'Relevant' },
+										{ id: 2, name: 'Also relevant' },
+									]
+								: []
+				)
+			}
+		)
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/search?q=zelda%22%5C'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'merge-test' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
+		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({
 			games: [
 				{ id: 2, name: 'Exact title match' },
@@ -67,172 +69,206 @@ describe('game search endpoint', () => {
 				{ id: 5, name: 'Slug match' },
 				{ id: 1, name: 'Relevant' },
 			],
-		});
-		const queries = fetchMock.mock.calls.map(([, init]) => String(init?.body)).filter((body) => body.includes('fields id, name'));
-		expect(queries).toHaveLength(3);
-		const escapedQuery = 'zelda\\"\\\\';
-		expect(queries[0]).toContain(`where name = "${escapedQuery}";`);
-		expect(queries[1]).toContain('where slug ~ "zelda"*;');
-		expect(queries[2]).toContain(`search "${escapedQuery}";`);
-		expect(queries[2]).toContain('fields id, name, slug, cover.url, first_release_date, rating;');
-		expect(response.headers.get('Cache-Control')).toBe('public, max-age=60, s-maxage=300');
-		expect(cache.put).toHaveBeenCalledOnce();
-	});
+		})
+		const queries = fetchMock.mock.calls
+			.map(([, init]) => String(init?.body))
+			.filter((body) => body.includes('fields id, name'))
+		expect(queries).toHaveLength(3)
+		const escapedQuery = 'zelda\\"\\\\'
+		expect(queries[0]).toContain(`where name = "${escapedQuery}";`)
+		expect(queries[1]).toContain('where slug ~ "zelda"*;')
+		expect(queries[2]).toContain(`search "${escapedQuery}";`)
+		expect(queries[2]).toContain(
+			'fields id, name, slug, cover.url, first_release_date, rating;'
+		)
+		expect(response.headers.get('Cache-Control')).toBe(
+			'public, max-age=60, s-maxage=300'
+		)
+		expect(cache.put).toHaveBeenCalledOnce()
+	})
 
 	it('finds Pokémon Añil using normalized slug prefixes for accented and unaccented queries', async () => {
-		stubCache();
-		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			if (String(input).includes('oauth2/token')) {
-				return Response.json({ access_token: 'anil-token', expires_in: 3600 });
-			}
+		stubCache()
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).includes('oauth2/token')) {
+					return Response.json({ access_token: 'anil-token', expires_in: 3600 })
+				}
 
-			const query = String(init?.body);
-			return query.startsWith('where slug ~')
-				? Response.json([{ id: 123, name: 'Pokémon Añil', slug: 'pokemon-anil' }])
-				: Response.json([]);
-		});
-		vi.stubGlobal('fetch', fetchMock);
+				const query = String(init?.body)
+				return query.startsWith('where slug ~')
+					? Response.json([
+							{ id: 123, name: 'Pokémon Añil', slug: 'pokemon-anil' },
+						])
+					: Response.json([])
+			}
+		)
+		vi.stubGlobal('fetch', fetchMock)
 
 		for (const [clientId, query] of [
 			['anil-unaccented-test', 'pokemon anil'],
 			['anil-accented-test', 'Pokémon Añil'],
 		]) {
 			const response = await worker.fetch(
-				new IncomingRequest(`https://example.com/games/search?q=${encodeURIComponent(query)}`),
+				new IncomingRequest(
+					`https://example.com/games/search?q=${encodeURIComponent(query)}`
+				),
 				{ ...testEnv, TWITCH_CLIENT_ID: clientId },
-				createExecutionContext(),
-			);
+				createExecutionContext()
+			)
 
-			expect(response.status).toBe(200);
+			expect(response.status).toBe(200)
 			expect(await response.json()).toEqual({
 				games: [{ id: 123, name: 'Pokémon Añil', slug: 'pokemon-anil' }],
-			});
+			})
 		}
 
-		const queries = fetchMock.mock.calls.map(([, init]) => String(init?.body)).filter((body) => body.startsWith('where slug ~'));
+		const queries = fetchMock.mock.calls
+			.map(([, init]) => String(init?.body))
+			.filter((body) => body.startsWith('where slug ~'))
 		expect(queries).toEqual([
 			'where slug ~ "pokemon-anil"*; fields id, name, slug, cover.url, first_release_date, rating;',
 			'where slug ~ "pokemon-anil"*; fields id, name, slug, cover.url, first_release_date, rating;',
-		]);
-	});
+		])
+	})
 
 	it('returns Dispatch as the first result for an exact title search', async () => {
-		stubCache();
-		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			if (String(input).includes('oauth2/token')) {
-				return Response.json({ access_token: 'dispatch-token', expires_in: 3600 });
-			}
+		stubCache()
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).includes('oauth2/token')) {
+					return Response.json({
+						access_token: 'dispatch-token',
+						expires_in: 3600,
+					})
+				}
 
-			const query = String(init?.body);
-			return Response.json(query.startsWith('where name =') ? [{ id: 325609, name: 'Dispatch' }] : [{ id: 1, name: 'Other result' }]);
-		});
-		vi.stubGlobal('fetch', fetchMock);
+				const query = String(init?.body)
+				return Response.json(
+					query.startsWith('where name =')
+						? [{ id: 325609, name: 'Dispatch' }]
+						: [{ id: 1, name: 'Other result' }]
+				)
+			}
+		)
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/search?q=dispatch'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'dispatch-test' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
-		const body = await response.json<{ games: Array<{ id: number; name: string }> }>();
-		expect(body.games[0]).toEqual({ id: 325609, name: 'Dispatch' });
-	});
+		expect(response.status).toBe(200)
+		const body = await response.json<{
+			games: Array<{ id: number; name: string }>
+		}>()
+		expect(body.games[0]).toEqual({ id: 325609, name: 'Dispatch' })
+	})
 
 	it('puts games without a rating after rated games while preserving result order', async () => {
-		stubCache();
-		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			if (String(input).includes('oauth2/token')) {
-				return Response.json({ access_token: 'rating-token', expires_in: 3600 });
-			}
+		stubCache()
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).includes('oauth2/token')) {
+					return Response.json({
+						access_token: 'rating-token',
+						expires_in: 3600,
+					})
+				}
 
-			const query = String(init?.body);
-			return Response.json(
-				query.startsWith('where name =')
-					? [
-							{ id: 1, name: 'Unrated exact match' },
-							{ id: 2, name: 'Rated exact match', rating: 80 },
-						]
-					: query.startsWith('where slug ~')
-						? []
-						: query.startsWith('search')
-							? [
-									{ id: 3, name: 'Rated relevant match', rating: 75 },
-									{ id: 4, name: 'Null-rated relevant match', rating: null },
-								]
-							: [],
-			);
-		});
-		vi.stubGlobal('fetch', fetchMock);
+				const query = String(init?.body)
+				return Response.json(
+					query.startsWith('where name =')
+						? [
+								{ id: 1, name: 'Unrated exact match' },
+								{ id: 2, name: 'Rated exact match', rating: 80 },
+							]
+						: query.startsWith('where slug ~')
+							? []
+							: query.startsWith('search')
+								? [
+										{ id: 3, name: 'Rated relevant match', rating: 75 },
+										{ id: 4, name: 'Null-rated relevant match', rating: null },
+									]
+								: []
+				)
+			}
+		)
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/search?q=test'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'rating-test' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
-		const body = await response.json<{ games: Array<{ id: number }> }>();
-		expect(body.games.map((game) => game.id)).toEqual([2, 3, 1, 4]);
-	});
+		expect(response.status).toBe(200)
+		const body = await response.json<{ games: Array<{ id: number }> }>()
+		expect(body.games.map((game) => game.id)).toEqual([2, 3, 1, 4])
+	})
 
 	it('returns the successful result sets if one IGDB request fails', async () => {
-		stubCache();
-		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			if (String(input).includes('oauth2/token')) {
-				return Response.json({ access_token: 'test-token', expires_in: 3600 });
+		stubCache()
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).includes('oauth2/token')) {
+					return Response.json({ access_token: 'test-token', expires_in: 3600 })
+				}
+				if (String(init?.body).startsWith('where slug ~')) {
+					return Response.json([{ id: 10, name: 'Slug result' }])
+				}
+				if (String(init?.body).startsWith('where name =')) {
+					return new Response(null, { status: 503 })
+				}
+				if (String(init?.body).startsWith('search')) {
+					return Response.json([{ id: 9, name: 'Available result' }])
+				}
+				return Response.json([])
 			}
-			if (String(init?.body).startsWith('where slug ~')) {
-				return Response.json([{ id: 10, name: 'Slug result' }]);
-			}
-			if (String(init?.body).startsWith('where name =')) {
-				return new Response(null, { status: 503 });
-			}
-			if (String(init?.body).startsWith('search')) {
-				return Response.json([{ id: 9, name: 'Available result' }]);
-			}
-			return Response.json([]);
-		});
-		vi.stubGlobal('fetch', fetchMock);
+		)
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/search?q=test'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'partial-test' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
+		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({
 			games: [
 				{ id: 10, name: 'Slug result' },
 				{ id: 9, name: 'Available result' },
 			],
-		});
-	});
+		})
+	})
 
 	it('returns an error when all IGDB search requests fail', async () => {
-		stubCache();
+		stubCache()
 		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 			if (String(input).includes('oauth2/token')) {
-				return Response.json({ access_token: 'test-token', expires_in: 3600 });
+				return Response.json({ access_token: 'test-token', expires_in: 3600 })
 			}
-			return new Response(null, { status: 503 });
-		});
-		vi.stubGlobal('fetch', fetchMock);
+			return new Response(null, { status: 503 })
+		})
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/search?q=test'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'failed-test' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(502);
-		expect(await response.json()).toEqual({ error: 'Unable to complete the IGDB game search' });
-	});
+		expect(response.status).toBe(502)
+		expect(await response.json()).toEqual({
+			error: 'Unable to complete the IGDB game search',
+		})
+	})
 
 	it('rejects invalid search parameters without calling IGDB', async () => {
-		const fetchMock = vi.fn();
-		vi.stubGlobal('fetch', fetchMock);
+		const fetchMock = vi.fn()
+		vi.stubGlobal('fetch', fetchMock)
 
 		for (const url of [
 			'https://example.com/games/search',
@@ -245,172 +281,228 @@ describe('game search endpoint', () => {
 			const response = await worker.fetch(
 				new IncomingRequest(url),
 				{ ...testEnv, TWITCH_CLIENT_ID: `invalid-${url.length}` },
-				createExecutionContext(),
-			);
-			expect(response.status).toBe(400);
-			expect(await response.json()).toHaveProperty('error');
+				createExecutionContext()
+			)
+			expect(response.status).toBe(400)
+			expect(await response.json()).toHaveProperty('error')
 		}
-		expect(fetchMock).not.toHaveBeenCalled();
-	});
+		expect(fetchMock).not.toHaveBeenCalled()
+	})
 
 	it('rejects non-GET search requests', async () => {
 		const response = await worker.fetch(
-			new IncomingRequest('https://example.com/games/search?q=test', { method: 'POST' }),
+			new IncomingRequest('https://example.com/games/search?q=test', {
+				method: 'POST',
+			}),
 			testEnv,
-			createExecutionContext(),
-		);
-		expect(response.status).toBe(405);
-		expect(response.headers.get('Allow')).toBe('GET');
-	});
-});
+			createExecutionContext()
+		)
+		expect(response.status).toBe(405)
+		expect(response.headers.get('Allow')).toBe('GET')
+	})
+})
 
 describe('game detail endpoint', () => {
 	it('fetches a game by ID using a fixed field selection', async () => {
-		stubCache();
-		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url.includes('oauth2/token')) {
-				return Response.json({ access_token: 'detail-token', expires_in: 3600 });
+		stubCache()
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
+					return Response.json({
+						access_token: 'detail-token',
+						expires_in: 3600,
+					})
+				}
+				const query = String(init?.body)
+				if (url.endsWith('/games')) {
+					expect(query).toContain('where id = 42;')
+					expect(query).toContain('fields id, name, slug, summary')
+					expect(query).toContain('involved_companies.company.name')
+					return Response.json([
+						{ id: 42, name: 'Test game', summary: 'Details' },
+					])
+				}
+				expect(url.endsWith('/game_time_to_beats')).toBe(true)
+				expect(query).toContain('where game_id = 42;')
+				expect(query).toContain(
+					'fields game_id, hastily, normally, completely, count;'
+				)
+				return Response.json([
+					{
+						game_id: 42,
+						hastily: 3600,
+						normally: 7200,
+						completely: 14400,
+						count: 25,
+					},
+				])
 			}
-			const query = String(init?.body);
-			if (url.endsWith('/games')) {
-				expect(query).toContain('where id = 42;');
-				expect(query).toContain('fields id, name, slug, summary');
-				expect(query).toContain('involved_companies.company.name');
-				return Response.json([{ id: 42, name: 'Test game', summary: 'Details' }]);
-			}
-			expect(url.endsWith('/game_time_to_beats')).toBe(true);
-			expect(query).toContain('where game_id = 42;');
-			expect(query).toContain('fields game_id, hastily, normally, completely, count;');
-			return Response.json([{ game_id: 42, hastily: 3600, normally: 7200, completely: 14400, count: 25 }]);
-		});
-		vi.stubGlobal('fetch', fetchMock);
+		)
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/42'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'detail-test' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
+		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({
 			game: {
 				id: 42,
 				name: 'Test game',
 				summary: 'Details',
-				time_to_beat: { hastily: 3600, normally: 7200, completely: 14400, count: 25 },
+				time_to_beat: {
+					hastily: 3600,
+					normally: 7200,
+					completely: 14400,
+					count: 25,
+				},
 			},
-		});
-	});
+		})
+	})
 
 	it('returns null Time to Beat data when IGDB has no record', async () => {
-		stubCache();
+		stubCache()
 		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-			const url = String(input);
+			const url = String(input)
 			if (url.includes('oauth2/token')) {
-				return Response.json({ access_token: 'empty-time-token', expires_in: 3600 });
+				return Response.json({
+					access_token: 'empty-time-token',
+					expires_in: 3600,
+				})
 			}
-			return url.endsWith('/games') ? Response.json([{ id: 43, name: 'No estimate' }]) : Response.json([]);
-		});
-		vi.stubGlobal('fetch', fetchMock);
+			return url.endsWith('/games')
+				? Response.json([{ id: 43, name: 'No estimate' }])
+				: Response.json([])
+		})
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/43'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'empty-time-test' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
+		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({
 			game: { id: 43, name: 'No estimate', time_to_beat: null },
-		});
-	});
+		})
+	})
 
 	it('returns game details with null Time to Beat data when its IGDB request fails', async () => {
-		stubCache();
-		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		stubCache()
+		const errorSpy = vi
+			.spyOn(console, 'error')
+			.mockImplementation(() => undefined)
 		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-			const url = String(input);
+			const url = String(input)
 			if (url.includes('oauth2/token')) {
-				return Response.json({ access_token: 'failed-time-token', expires_in: 3600 });
+				return Response.json({
+					access_token: 'failed-time-token',
+					expires_in: 3600,
+				})
 			}
-			return url.endsWith('/games') ? Response.json([{ id: 46, name: 'Available details' }]) : new Response(null, { status: 503 });
-		});
-		vi.stubGlobal('fetch', fetchMock);
+			return url.endsWith('/games')
+				? Response.json([{ id: 46, name: 'Available details' }])
+				: new Response(null, { status: 503 })
+		})
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/46'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'failed-time-test' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
+		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({
 			game: { id: 46, name: 'Available details', time_to_beat: null },
-		});
-		expect(errorSpy).toHaveBeenCalledWith('IGDB game time to beat request failed for game 46', expect.any(Error));
-	});
+		})
+		expect(errorSpy).toHaveBeenCalledWith(
+			'IGDB game time to beat request failed for game 46',
+			expect.any(Error)
+		)
+	})
 
 	it('returns 404 when IGDB has no matching game', async () => {
-		stubCache();
+		stubCache()
 		const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-			String(input).includes('oauth2/token') ? Response.json({ access_token: 'missing-token', expires_in: 3600 }) : Response.json([]),
-		);
-		vi.stubGlobal('fetch', fetchMock);
+			String(input).includes('oauth2/token')
+				? Response.json({ access_token: 'missing-token', expires_in: 3600 })
+				: Response.json([])
+		)
+		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/44'),
 			{ ...testEnv, TWITCH_CLIENT_ID: 'missing-test' },
-			createExecutionContext(),
-		);
-		expect(response.status).toBe(404);
-		expect(await response.json()).toEqual({ error: 'Game not found' });
-	});
+			createExecutionContext()
+		)
+		expect(response.status).toBe(404)
+		expect(await response.json()).toEqual({ error: 'Game not found' })
+	})
 
 	it('serves cached successful game responses without calling IGDB', async () => {
-		const cache = stubCache(Response.json({ game: { id: 45, name: 'Cached game' } }));
-		const fetchMock = vi.fn();
-		vi.stubGlobal('fetch', fetchMock);
+		const cache = stubCache(
+			Response.json({ game: { id: 45, name: 'Cached game' } })
+		)
+		const fetchMock = vi.fn()
+		vi.stubGlobal('fetch', fetchMock)
 
-		const response = await worker.fetch(new IncomingRequest('https://example.com/games/45'), testEnv, createExecutionContext());
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/games/45'),
+			testEnv,
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ game: { id: 45, name: 'Cached game' } });
-		expect(cache.match).toHaveBeenCalledOnce();
-		expect(cache.put).not.toHaveBeenCalled();
-		expect(fetchMock).not.toHaveBeenCalled();
-	});
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({
+			game: { id: 45, name: 'Cached game' },
+		})
+		expect(cache.match).toHaveBeenCalledOnce()
+		expect(cache.put).not.toHaveBeenCalled()
+		expect(fetchMock).not.toHaveBeenCalled()
+	})
 
 	it('rejects invalid IDs and removes the generic IGDB proxy', async () => {
-		const response = await worker.fetch(new IncomingRequest('https://example.com/games/0'), testEnv, createExecutionContext());
-		expect(response.status).toBe(400);
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/games/0'),
+			testEnv,
+			createExecutionContext()
+		)
+		expect(response.status).toBe(400)
 
 		const queryResponse = await worker.fetch(
 			new IncomingRequest('https://example.com/games/42?fields=name'),
 			testEnv,
-			createExecutionContext(),
-		);
-		expect(queryResponse.status).toBe(400);
+			createExecutionContext()
+		)
+		expect(queryResponse.status).toBe(400)
 
 		const proxyResponse = await worker.fetch(
-			new IncomingRequest('https://example.com/v4/games', { method: 'POST', body: 'fields id;' }),
+			new IncomingRequest('https://example.com/v4/games', {
+				method: 'POST',
+				body: 'fields id;',
+			}),
 			testEnv,
-			createExecutionContext(),
-		);
-		expect(proxyResponse.status).toBe(404);
-	});
+			createExecutionContext()
+		)
+		expect(proxyResponse.status).toBe(404)
+	})
 
 	it('returns a consistent JSON error for unsupported methods', async () => {
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/games/42', { method: 'POST' }),
 			testEnv,
-			createExecutionContext(),
-		);
-		expect(response.status).toBe(405);
-		expect(response.headers.get('Allow')).toBe('GET');
-		expect(await response.json()).toEqual({ error: 'Method not allowed' });
-	});
-});
+			createExecutionContext()
+		)
+		expect(response.status).toBe(405)
+		expect(response.headers.get('Allow')).toBe('GET')
+		expect(await response.json()).toEqual({ error: 'Method not allowed' })
+	})
+})
 
 describe('discover endpoint', () => {
 	const recommendations = [
@@ -419,11 +511,11 @@ describe('discover endpoint', () => {
 		{ name: 'Recommendation Three', gameId: null, reason: 'Reason three.' },
 		{ name: 'Recommendation Four', gameId: 104, reason: 'Reason four.' },
 		{ name: 'Recommendation Five', gameId: 105, reason: 'Reason five.' },
-	];
+	]
 	const candidates = recommendations.map((recommendation) => ({
 		...recommendation,
 		similar_to_disliked_games: false,
-	}));
+	}))
 	const library = {
 		games: [
 			{
@@ -438,7 +530,8 @@ describe('discover endpoint', () => {
 				genres: ['Survival', 'Crafting'],
 				status: 'QUIT',
 				userRating: 'disliked',
-				summary: 'A harsh survival game focused on crafting and resource scarcity.',
+				summary:
+					'A harsh survival game focused on crafting and resource scarcity.',
 			},
 			{
 				title: 'Mixed Strategy Game',
@@ -447,36 +540,44 @@ describe('discover endpoint', () => {
 			},
 			{ title: 'Unrated Puzzle Game', genres: ['Puzzle'] },
 		],
-	};
+	}
 
 	function stubOpenAIResponse(output: unknown) {
-		const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-			if (String(input) === 'https://mcp-auth.igdb.com/oauth2/token') {
-				return Response.json({
-					access_token: 'test-mcp-access-token',
-					expires_in: 3600,
-					token_type: 'Bearer',
-				});
-			}
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, _init?: RequestInit) => {
+				if (String(input) === 'https://mcp-auth.igdb.com/oauth2/token') {
+					return Response.json({
+						access_token: 'test-mcp-access-token',
+						expires_in: 3600,
+						token_type: 'Bearer',
+					})
+				}
 
-			return Response.json({
-				output: [
-					{
-						id: 'msg_123',
-						type: 'message',
-						role: 'assistant',
-						status: 'completed',
-						content: [{ type: 'output_text', annotations: [], text: JSON.stringify(output) }],
-					},
-				],
-			});
-		});
-		vi.stubGlobal('fetch', fetchMock);
-		return fetchMock;
+				return Response.json({
+					output: [
+						{
+							id: 'msg_123',
+							type: 'message',
+							role: 'assistant',
+							status: 'completed',
+							content: [
+								{
+									type: 'output_text',
+									annotations: [],
+									text: JSON.stringify(output),
+								},
+							],
+						},
+					],
+				})
+			}
+		)
+		vi.stubGlobal('fetch', fetchMock)
+		return fetchMock
 	}
 
 	it('returns OpenAI recommendations and requests ten games', async () => {
-		const fetchMock = stubOpenAIResponse({ recommendations: candidates });
+		const fetchMock = stubOpenAIResponse({ recommendations: candidates })
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
 				method: 'POST',
@@ -484,24 +585,26 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ recommendations });
-		expect(response.headers.get('Cache-Control')).toBe('no-store');
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({ recommendations })
+		expect(response.headers.get('Cache-Control')).toBe('no-store')
+		expect(fetchMock).toHaveBeenCalledTimes(2)
 
-		const [tokenUrl, tokenInit] = fetchMock.mock.calls[0];
-		expect(String(tokenUrl)).toBe('https://mcp-auth.igdb.com/oauth2/token');
+		const [tokenUrl, tokenInit] = fetchMock.mock.calls[0]
+		expect(String(tokenUrl)).toBe('https://mcp-auth.igdb.com/oauth2/token')
 		expect(new Headers(tokenInit?.headers).get('authorization')).toBe(
-			`Basic ${btoa('test-mcp-client:test-mcp-secret')}`,
-		);
-		expect(new URLSearchParams(String(tokenInit?.body)).get('grant_type')).toBe('client_credentials');
+			`Basic ${btoa('test-mcp-client:test-mcp-secret')}`
+		)
+		expect(new URLSearchParams(String(tokenInit?.body)).get('grant_type')).toBe(
+			'client_credentials'
+		)
 
-		const [url, init] = fetchMock.mock.calls[1];
-		expect(String(url)).toBe('https://api.openai.com/v1/responses');
-		const requestBody = JSON.parse(String(init?.body));
+		const [url, init] = fetchMock.mock.calls[1]
+		expect(String(url)).toBe('https://api.openai.com/v1/responses')
+		const requestBody = JSON.parse(String(init?.body))
 		expect(requestBody).toMatchObject({
 			model: 'gpt-6-luna',
 			text: {
@@ -512,7 +615,14 @@ describe('discover endpoint', () => {
 					schema: {
 						properties: {
 							recommendations: {
-								items: { required: ['name', 'gameId', 'reason', 'similar_to_disliked_games'] },
+								items: {
+									required: [
+										'name',
+										'gameId',
+										'reason',
+										'similar_to_disliked_games',
+									],
+								},
 							},
 						},
 					},
@@ -532,35 +642,55 @@ describe('discover endpoint', () => {
 				},
 			],
 			tool_choice: { type: 'mcp', server_label: 'igdb', name: 'search' },
-		});
-		const modelInput = JSON.parse(requestBody.input);
-		expect(modelInput.library_preferences.strongly_liked_games[0]).toMatchObject({
+		})
+		const modelInput = JSON.parse(requestBody.input)
+		expect(
+			modelInput.library_preferences.strongly_liked_games[0]
+		).toMatchObject({
 			title: 'Highly Rated RPG',
-		});
+		})
 		expect(modelInput.library_preferences.disliked_games[0]).toMatchObject({
 			title: 'Disliked Survival Game',
-		});
-		expect(modelInput.library_preferences.mixed_games[0].title).toBe('Mixed Strategy Game');
-		expect(modelInput.library_preferences.unrated_games[0].title).toBe('Unrated Puzzle Game');
-		for (const category of Object.values(modelInput.library_preferences) as Record<string, unknown>[][]) {
+		})
+		expect(modelInput.library_preferences.mixed_games[0].title).toBe(
+			'Mixed Strategy Game'
+		)
+		expect(modelInput.library_preferences.unrated_games[0].title).toBe(
+			'Unrated Puzzle Game'
+		)
+		for (const category of Object.values(
+			modelInput.library_preferences
+		) as Record<string, unknown>[][]) {
 			for (const game of category) {
 				expect(Object.keys(game).sort()).toEqual(
-					Object.keys(game).filter((key) => ['title', 'genres', 'developer', 'summary'].includes(key)).sort(),
-				);
+					Object.keys(game)
+						.filter((key) =>
+							['title', 'genres', 'developer', 'summary'].includes(key)
+						)
+						.sort()
+				)
 			}
 		}
-		expect(requestBody.instructions).toContain('Suggest 10 distinct game recommendations');
-		expect(requestBody.instructions).toContain('hard negative constraints');
-		expect(requestBody.instructions).toContain('similar_to_disliked_games');
-		expect(requestBody.instructions).toContain('Never guess an IGDB ID');
-		expect(new Headers(init?.headers).get('authorization')).toBe('Bearer test-openai-key');
-	});
+		expect(requestBody.instructions).toContain(
+			'Suggest 10 distinct game recommendations'
+		)
+		expect(requestBody.instructions).toContain('hard negative constraints')
+		expect(requestBody.instructions).toContain('similar_to_disliked_games')
+		expect(requestBody.instructions).toContain('Never guess an IGDB ID')
+		expect(new Headers(init?.headers).get('authorization')).toBe(
+			'Bearer test-openai-key'
+		)
+	})
 
 	it('rejects invalid JSON and malformed or empty libraries without calling OpenAI', async () => {
-		const fetchMock = vi.fn();
-		vi.stubGlobal('fetch', fetchMock);
+		const fetchMock = vi.fn()
+		vi.stubGlobal('fetch', fetchMock)
 
-		for (const body of ['{', JSON.stringify({ games: [] }), JSON.stringify({ games: [{ title: '' }] })]) {
+		for (const body of [
+			'{',
+			JSON.stringify({ games: [] }),
+			JSON.stringify({ games: [{ title: '' }] }),
+		]) {
 			const response = await worker.fetch(
 				new IncomingRequest('https://example.com/discover', {
 					method: 'POST',
@@ -568,18 +698,18 @@ describe('discover endpoint', () => {
 					body,
 				}),
 				{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-				createExecutionContext(),
-			);
-			expect(response.status).toBe(400);
-			expect(await response.json()).toHaveProperty('error');
+				createExecutionContext()
+			)
+			expect(response.status).toBe(400)
+			expect(await response.json()).toHaveProperty('error')
 		}
 
-		expect(fetchMock).not.toHaveBeenCalled();
-	});
+		expect(fetchMock).not.toHaveBeenCalled()
+	})
 
 	it('requires a JSON request and the OpenAI API key', async () => {
-		const fetchMock = vi.fn();
-		vi.stubGlobal('fetch', fetchMock);
+		const fetchMock = vi.fn()
+		vi.stubGlobal('fetch', fetchMock)
 
 		const invalidContentType = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
@@ -587,9 +717,9 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
-		expect(invalidContentType.status).toBe(415);
+			createExecutionContext()
+		)
+		expect(invalidContentType.status).toBe(415)
 
 		const missingKey = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
@@ -598,12 +728,14 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: '' },
-			createExecutionContext(),
-		);
-		expect(missingKey.status).toBe(500);
-		expect(await missingKey.json()).toEqual({ error: 'Discover service is not configured' });
-		expect(fetchMock).not.toHaveBeenCalled();
-	});
+			createExecutionContext()
+		)
+		expect(missingKey.status).toBe(500)
+		expect(await missingKey.json()).toEqual({
+			error: 'Discover service is not configured',
+		})
+		expect(fetchMock).not.toHaveBeenCalled()
+	})
 
 	it('passes through owned and repeated titles as returned by the model', async () => {
 		const modelRecommendations = [
@@ -617,10 +749,10 @@ describe('discover endpoint', () => {
 			{ ...candidates[0], gameId: 101 },
 			{ ...candidates[1], gameId: 102 },
 			{ ...candidates[2], gameId: null },
-		];
+		]
 		stubOpenAIResponse({
 			recommendations: modelRecommendations,
-		});
+		})
 
 		const result = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
@@ -629,14 +761,18 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(result.status).toBe(200);
+		expect(result.status).toBe(200)
 		expect(await result.json()).toEqual({
-			recommendations: modelRecommendations.map(({ name, gameId, reason }) => ({ name, gameId, reason })),
-		});
-	});
+			recommendations: modelRecommendations.map(({ name, gameId, reason }) => ({
+				name,
+				gameId,
+				reason,
+			})),
+		})
+	})
 
 	it('filters candidates the model marks as similar to disliked games', async () => {
 		stubOpenAIResponse({
@@ -649,7 +785,7 @@ describe('discover endpoint', () => {
 				},
 				...candidates,
 			],
-		});
+		})
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
@@ -658,15 +794,15 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ recommendations });
-	});
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({ recommendations })
+	})
 
 	it('returns fewer than ten eligible recommendations without treating them as an error', async () => {
-		stubOpenAIResponse({ recommendations: candidates.slice(0, 4) });
+		stubOpenAIResponse({ recommendations: candidates.slice(0, 4) })
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
@@ -675,12 +811,14 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ recommendations: recommendations.slice(0, 4) });
-	});
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({
+			recommendations: recommendations.slice(0, 4),
+		})
+	})
 
 	it('returns an empty recommendations array when the model has no eligible recommendations', async () => {
 		stubOpenAIResponse({
@@ -692,7 +830,7 @@ describe('discover endpoint', () => {
 					similar_to_disliked_games: true,
 				},
 			],
-		});
+		})
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
@@ -701,15 +839,15 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ recommendations: [] });
-	});
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({ recommendations: [] })
+	})
 
 	it('returns an empty recommendations array when the model recommends no games', async () => {
-		stubOpenAIResponse({ recommendations: [] });
+		stubOpenAIResponse({ recommendations: [] })
 
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
@@ -718,29 +856,31 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ recommendations: [] });
-	});
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({ recommendations: [] })
+	})
 
 	it('returns a JSON error for unsupported methods and OpenAI failures', async () => {
-		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const errorSpy = vi
+			.spyOn(console, 'error')
+			.mockImplementation(() => undefined)
 		const unsupportedMethod = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', { method: 'GET' }),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
-		expect(unsupportedMethod.status).toBe(405);
-		expect(unsupportedMethod.headers.get('Allow')).toBe('POST');
+			createExecutionContext()
+		)
+		expect(unsupportedMethod.status).toBe(405)
+		expect(unsupportedMethod.headers.get('Allow')).toBe('POST')
 
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
-				Response.json({ error: { message: 'Bad request' } }, { status: 400 }),
-			),
-		);
+				Response.json({ error: { message: 'Bad request' } }, { status: 400 })
+			)
+		)
 		const response = await worker.fetch(
 			new IncomingRequest('https://example.com/discover', {
 				method: 'POST',
@@ -748,17 +888,22 @@ describe('discover endpoint', () => {
 				body: JSON.stringify(library),
 			}),
 			{ ...testEnv, OPENAI_API_KEY: 'test-openai-key' },
-			createExecutionContext(),
-		);
+			createExecutionContext()
+		)
 
-		expect(response.status).toBe(502);
-		expect(await response.json()).toEqual({ error: 'Unable to generate game recommendations' });
-		expect(errorSpy).toHaveBeenCalledWith('Game discovery failed', expect.any(Error));
-	});
-});
+		expect(response.status).toBe(502)
+		expect(await response.json()).toEqual({
+			error: 'Unable to generate game recommendations',
+		})
+		expect(errorSpy).toHaveBeenCalledWith(
+			'Game discovery failed',
+			expect.any(Error)
+		)
+	})
+})
 
 it('keeps the existing health endpoint response', async () => {
-	const response = await SELF.fetch('https://example.com/health');
-	expect(response.status).toBe(200);
-	expect(await response.json()).toEqual({ status: 'ok' });
-});
+	const response = await SELF.fetch('https://example.com/health')
+	expect(response.status).toBe(200)
+	expect(await response.json()).toEqual({ status: 'ok' })
+})

@@ -1,15 +1,20 @@
-import type { Env, Game, GameTimeToBeatRecord } from '../types';
+import type { Env, Game, GameTimeToBeatRecord } from '../types'
 
-let cachedToken: { clientId: string; value: string; expiresAt: number } | undefined;
-let tokenRequest: { clientId: string; promise: Promise<string> } | undefined;
+let cachedToken:
+	| { clientId: string; value: string; expiresAt: number }
+	| undefined
+let tokenRequest: { clientId: string; promise: Promise<string> } | undefined
 
 async function getAccessToken(env: Env): Promise<string> {
-	if (cachedToken?.clientId === env.TWITCH_CLIENT_ID && Date.now() < cachedToken.expiresAt) {
-		return cachedToken.value;
+	if (
+		cachedToken?.clientId === env.TWITCH_CLIENT_ID &&
+		Date.now() < cachedToken.expiresAt
+	) {
+		return cachedToken.value
 	}
 
 	if (tokenRequest?.clientId === env.TWITCH_CLIENT_ID) {
-		return tokenRequest.promise;
+		return tokenRequest.promise
 	}
 
 	const pending = (async () => {
@@ -21,13 +26,15 @@ async function getAccessToken(env: Env): Promise<string> {
 				client_secret: env.TWITCH_CLIENT_SECRET,
 				grant_type: 'client_credentials',
 			}),
-		});
+		})
 
 		if (!response.ok) {
-			throw new Error(`Twitch OAuth request failed with status ${response.status}`);
+			throw new Error(
+				`Twitch OAuth request failed with status ${response.status}`
+			)
 		}
 
-		const data: unknown = await response.json();
+		const data: unknown = await response.json()
 		if (
 			typeof data !== 'object' ||
 			data === null ||
@@ -37,22 +44,24 @@ async function getAccessToken(env: Env): Promise<string> {
 			typeof data.expires_in !== 'number' ||
 			!Number.isFinite(data.expires_in)
 		) {
-			throw new Error('Twitch OAuth response did not contain a valid access token');
+			throw new Error(
+				'Twitch OAuth response did not contain a valid access token'
+			)
 		}
 
 		cachedToken = {
 			clientId: env.TWITCH_CLIENT_ID,
 			value: data.access_token,
 			expiresAt: Date.now() + Math.max(1, data.expires_in - 60) * 1000,
-		};
-		return data.access_token;
-	})();
+		}
+		return data.access_token
+	})()
 
-	tokenRequest = { clientId: env.TWITCH_CLIENT_ID, promise: pending };
+	tokenRequest = { clientId: env.TWITCH_CLIENT_ID, promise: pending }
 	try {
-		return await pending;
+		return await pending
 	} finally {
-		if (tokenRequest?.promise === pending) tokenRequest = undefined;
+		if (tokenRequest?.promise === pending) tokenRequest = undefined
 	}
 }
 
@@ -63,19 +72,19 @@ function isGame(value: unknown): value is Game {
 		'id' in value &&
 		typeof value.id === 'number' &&
 		Number.isSafeInteger(value.id)
-	);
+	)
 }
 
 function isOptionalIntegerField(
 	value: object,
-	field: 'hastily' | 'normally' | 'completely' | 'count',
+	field: 'hastily' | 'normally' | 'completely' | 'count'
 ): boolean {
-	if (!(field in value)) return true;
-	const fieldValue: unknown = Reflect.get(value, field);
+	if (!(field in value)) return true
+	const fieldValue: unknown = Reflect.get(value, field)
 	return (
 		fieldValue === null ||
 		(typeof fieldValue === 'number' && Number.isSafeInteger(fieldValue))
-	);
+	)
 }
 
 function isGameTimeToBeat(value: unknown): value is GameTimeToBeatRecord {
@@ -89,16 +98,16 @@ function isGameTimeToBeat(value: unknown): value is GameTimeToBeatRecord {
 		isOptionalIntegerField(value, 'normally') &&
 		isOptionalIntegerField(value, 'completely') &&
 		isOptionalIntegerField(value, 'count')
-	);
+	)
 }
 
 async function queryIGDB<T>(
 	path: 'games' | 'game_time_to_beats',
 	query: string,
 	env: Env,
-	isValidResult: (value: unknown) => value is T,
+	isValidResult: (value: unknown) => value is T
 ): Promise<T[]> {
-	const accessToken = await getAccessToken(env);
+	const accessToken = await getAccessToken(env)
 	const response = await fetch(`https://api.igdb.com/v4/${path}`, {
 		method: 'POST',
 		headers: {
@@ -108,35 +117,41 @@ async function queryIGDB<T>(
 			Accept: 'application/json',
 		},
 		body: query,
-	});
+	})
 
 	if (!response.ok) {
-		throw new Error(`IGDB ${path} request failed with status ${response.status}`);
+		throw new Error(
+			`IGDB ${path} request failed with status ${response.status}`
+		)
 	}
 
-	const results: unknown = await response.json();
+	const results: unknown = await response.json()
 	if (!Array.isArray(results)) {
-		throw new Error(`IGDB ${path} response did not contain valid results`);
+		throw new Error(`IGDB ${path} response did not contain valid results`)
 	}
 
-	const validatedResults: T[] = [];
+	const validatedResults: T[] = []
 	for (const result of results) {
 		if (!isValidResult(result)) {
-			throw new Error(`IGDB ${path} response did not contain valid results`);
+			throw new Error(`IGDB ${path} response did not contain valid results`)
 		}
-		validatedResults.push(result);
+		validatedResults.push(result)
 	}
-	return validatedResults;
+	return validatedResults
 }
 
-export function queryGames(path: 'games', query: string, env: Env): Promise<Game[]> {
-	return queryIGDB(path, query, env, isGame);
+export function queryGames(
+	path: 'games',
+	query: string,
+	env: Env
+): Promise<Game[]> {
+	return queryIGDB(path, query, env, isGame)
 }
 
 export function queryGameTimeToBeats(
 	path: 'game_time_to_beats',
 	query: string,
-	env: Env,
+	env: Env
 ): Promise<GameTimeToBeatRecord[]> {
-	return queryIGDB(path, query, env, isGameTimeToBeat);
+	return queryIGDB(path, query, env, isGameTimeToBeat)
 }
