@@ -17,6 +17,7 @@
 		"wrangler": "^4.172.1"
 	},
 	"dependencies": {
+		"igdb-kit": "^0.12.2",
 		"openai": "^7.71.0"
 	},
 	"prettier": {
