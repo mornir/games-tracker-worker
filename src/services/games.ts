@@ -84,16 +84,25 @@ export async function getGame(
 	env: Env
 ): Promise<(GameDetails & { time_to_beat: TimeToBeat | null }) | undefined> {
 	const igdb = getIGDBClient(env)
-	const game = await igdb.games.select(...DETAIL_GAME_FIELDS).findById(id)
+	const [gameResult, timeToBeatResult] = await Promise.allSettled([
+		igdb.games.select(...DETAIL_GAME_FIELDS).findById(id),
+		igdb.game_time_to_beats
+			.select(...GAME_TIME_TO_BEAT_FIELDS)
+			.where((time) => time.game_id.eq(id))
+			.first(),
+	])
+	if (gameResult.status === 'rejected') throw gameResult.reason
+
+	const game = gameResult.value
 	if (game) assertValidGame(game)
 	if (!game) return undefined
 
 	let timeToBeat: TimeToBeat | null = null
 	try {
-		const record = await igdb.game_time_to_beats
-			.select(...GAME_TIME_TO_BEAT_FIELDS)
-			.where((time) => time.game_id.eq(id))
-			.first()
+		if (timeToBeatResult.status === 'rejected') {
+			throw timeToBeatResult.reason
+		}
+		const record = timeToBeatResult.value
 		if (record) {
 			assertValidGameTimeToBeat(record)
 			timeToBeat = {
