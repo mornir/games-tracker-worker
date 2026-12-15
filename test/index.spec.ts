@@ -20,6 +20,32 @@ function stubCache(cachedResponse?: Response) {
 	return cache
 }
 
+function igdbResponse(
+	url: string,
+	init: RequestInit | undefined,
+	respond: (query: string) => unknown | Response
+): Response {
+	const body = String(init?.body)
+	if (url.endsWith('/multiquery')) {
+		const blocks = [
+			...body.matchAll(/query\s+\w+\s+"([^"]+)"\s+\{([\s\S]*?)\};/g),
+		].map(([, name, query]) => ({ name, query }))
+		const results = blocks.map(({ query }) => respond(query))
+		if (results.some((result) => result instanceof Response)) {
+			return new Response(null, { status: 400 })
+		}
+		return Response.json(
+			blocks.map(({ name }, index) => ({
+				name,
+				result: results[index],
+			}))
+		)
+	}
+
+	const result = respond(body)
+	return result instanceof Response ? result : Response.json(result)
+}
+
 afterEach(() => {
 	vi.unstubAllGlobals()
 	vi.restoreAllMocks()
@@ -35,16 +61,15 @@ describe('game search endpoint', () => {
 					return Response.json({ access_token: 'test-token', expires_in: 3600 })
 				}
 
-				const query = String(init?.body)
-				return Response.json(
-					query.startsWith('where name =')
+				return igdbResponse(url, init, (query) =>
+					query.includes('where name =')
 						? [
 								{ id: 2, name: 'Exact title match' },
 								{ id: 4, name: 'Another exact title match' },
 							]
-						: query.startsWith('where slug')
+						: query.includes('where slug')
 							? [{ id: 5, name: 'Slug match' }]
-							: query.startsWith('search')
+							: query.includes('search "')
 								? [
 										{ id: 1, name: 'Relevant' },
 										{ id: 2, name: 'Also relevant' },
@@ -71,15 +96,21 @@ describe('game search endpoint', () => {
 			],
 		})
 		const queries = fetchMock.mock.calls
+			.filter(([url]) => String(url).includes('api.igdb.com'))
 			.map(([, init]) => String(init?.body))
-			.filter((body) => body.includes('fields id, name'))
-		expect(queries).toHaveLength(3)
+		expect(queries).toHaveLength(2)
+		const exactAndSlugQuery = queries.find((body) =>
+			body.includes('query games')
+		)
+		const relevanceQuery = queries.find((body) => body.includes('search "'))
+		expect(exactAndSlugQuery).toBeDefined()
+		expect(relevanceQuery).toBeDefined()
 		const escapedQuery = 'zelda\\"\\\\'
-		expect(queries[0]).toContain(`where name = "${escapedQuery}";`)
-		expect(queries[1]).toContain('where slug ~ "zelda"*;')
-		expect(queries[2]).toContain(`search "${escapedQuery}";`)
-		expect(queries[2]).toContain(
-			'fields id, name, slug, cover.url, first_release_date, rating;'
+		expect(exactAndSlugQuery).toContain(`where name = "${escapedQuery}";`)
+		expect(exactAndSlugQuery).toContain('where slug ~ "zelda"*;')
+		expect(relevanceQuery).toContain(`search "${escapedQuery}";`)
+		expect(relevanceQuery).toContain(
+			'fields name,slug,cover.url,first_release_date,rating;'
 		)
 		expect(response.headers.get('Cache-Control')).toBe(
 			'public, max-age=60, s-maxage=300'
@@ -91,16 +122,16 @@ describe('game search endpoint', () => {
 		stubCache()
 		const fetchMock = vi.fn(
 			async (input: RequestInfo | URL, init?: RequestInit) => {
-				if (String(input).includes('oauth2/token')) {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
 					return Response.json({ access_token: 'anil-token', expires_in: 3600 })
 				}
 
-				const query = String(init?.body)
-				return query.startsWith('where slug ~')
-					? Response.json([
-							{ id: 123, name: 'Pokémon Añil', slug: 'pokemon-anil' },
-						])
-					: Response.json([])
+				return igdbResponse(url, init, (query) =>
+					query.includes('where slug ~')
+						? [{ id: 123, name: 'Pokémon Añil', slug: 'pokemon-anil' }]
+						: []
+				)
 			}
 		)
 		vi.stubGlobal('fetch', fetchMock)
@@ -125,27 +156,30 @@ describe('game search endpoint', () => {
 
 		const queries = fetchMock.mock.calls
 			.map(([, init]) => String(init?.body))
-			.filter((body) => body.startsWith('where slug ~'))
-		expect(queries).toEqual([
-			'where slug ~ "pokemon-anil"*; fields id, name, slug, cover.url, first_release_date, rating;',
-			'where slug ~ "pokemon-anil"*; fields id, name, slug, cover.url, first_release_date, rating;',
-		])
+			.filter((body) => body.includes('where slug ~'))
+		expect(queries).toHaveLength(2)
+		for (const query of queries) {
+			expect(query).toContain('where slug ~ "pokemon-anil"*;')
+			expect(query).toContain(
+				'fields name,slug,cover.url,first_release_date,rating;'
+			)
+		}
 	})
 
 	it('returns Dispatch as the first result for an exact title search', async () => {
 		stubCache()
 		const fetchMock = vi.fn(
 			async (input: RequestInfo | URL, init?: RequestInit) => {
-				if (String(input).includes('oauth2/token')) {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
 					return Response.json({
 						access_token: 'dispatch-token',
 						expires_in: 3600,
 					})
 				}
 
-				const query = String(init?.body)
-				return Response.json(
-					query.startsWith('where name =')
+				return igdbResponse(url, init, (query) =>
+					query.includes('where name =')
 						? [{ id: 325609, name: 'Dispatch' }]
 						: [{ id: 1, name: 'Other result' }]
 				)
@@ -170,23 +204,23 @@ describe('game search endpoint', () => {
 		stubCache()
 		const fetchMock = vi.fn(
 			async (input: RequestInfo | URL, init?: RequestInit) => {
-				if (String(input).includes('oauth2/token')) {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
 					return Response.json({
 						access_token: 'rating-token',
 						expires_in: 3600,
 					})
 				}
 
-				const query = String(init?.body)
-				return Response.json(
-					query.startsWith('where name =')
+				return igdbResponse(url, init, (query) =>
+					query.includes('where name =')
 						? [
 								{ id: 1, name: 'Unrated exact match' },
 								{ id: 2, name: 'Rated exact match', rating: 80 },
 							]
-						: query.startsWith('where slug ~')
+						: query.includes('where slug ~')
 							? []
-							: query.startsWith('search')
+							: query.includes('search "')
 								? [
 										{ id: 3, name: 'Rated relevant match', rating: 75 },
 										{ id: 4, name: 'Null-rated relevant match', rating: null },
@@ -212,19 +246,19 @@ describe('game search endpoint', () => {
 		stubCache()
 		const fetchMock = vi.fn(
 			async (input: RequestInfo | URL, init?: RequestInit) => {
-				if (String(input).includes('oauth2/token')) {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
 					return Response.json({ access_token: 'test-token', expires_in: 3600 })
 				}
-				if (String(init?.body).startsWith('where slug ~')) {
-					return Response.json([{ id: 10, name: 'Slug result' }])
-				}
-				if (String(init?.body).startsWith('where name =')) {
-					return new Response(null, { status: 503 })
-				}
-				if (String(init?.body).startsWith('search')) {
-					return Response.json([{ id: 9, name: 'Available result' }])
-				}
-				return Response.json([])
+				return igdbResponse(url, init, (query) =>
+					query.includes('where slug ~')
+						? [{ id: 10, name: 'Slug result' }]
+						: query.includes('where name =')
+							? new Response(null, { status: 403 })
+							: query.includes('search "')
+								? [{ id: 9, name: 'Available result' }]
+								: []
+				)
 			}
 		)
 		vi.stubGlobal('fetch', fetchMock)
@@ -246,12 +280,21 @@ describe('game search endpoint', () => {
 
 	it('returns an error when all IGDB search requests fail', async () => {
 		stubCache()
-		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-			if (String(input).includes('oauth2/token')) {
-				return Response.json({ access_token: 'test-token', expires_in: 3600 })
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).includes('oauth2/token')) {
+					return Response.json({
+						access_token: 'test-token',
+						expires_in: 3600,
+					})
+				}
+				return igdbResponse(
+					String(input),
+					init,
+					() => new Response(null, { status: 403 })
+				)
 			}
-			return new Response(null, { status: 503 })
-		})
+		)
 		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
@@ -314,29 +357,27 @@ describe('game detail endpoint', () => {
 						expires_in: 3600,
 					})
 				}
-				const query = String(init?.body)
-				if (url.endsWith('/games')) {
-					expect(query).toContain('where id = 42;')
-					expect(query).toContain('fields id, name, slug, summary')
-					expect(query).toContain('involved_companies.company.name')
-					return Response.json([
-						{ id: 42, name: 'Test game', summary: 'Details' },
-					])
-				}
-				expect(url.endsWith('/game_time_to_beats')).toBe(true)
-				expect(query).toContain('where game_id = 42;')
-				expect(query).toContain(
-					'fields game_id, hastily, normally, completely, count;'
-				)
-				return Response.json([
-					{
-						game_id: 42,
-						hastily: 3600,
-						normally: 7200,
-						completely: 14400,
-						count: 25,
-					},
-				])
+				return igdbResponse(url, init, (query) => {
+					if (query.includes('where id = 42;')) {
+						expect(query).toContain('fields name,slug,summary')
+						expect(query).toContain('involved_companies.company.name')
+						return [{ id: 42, name: 'Test game', summary: 'Details' }]
+					}
+
+					expect(query).toContain('where game_id = 42;')
+					expect(query).toContain(
+						'fields game_id,hastily,normally,completely,count;'
+					)
+					return [
+						{
+							game_id: 42,
+							hastily: 3600,
+							normally: 7200,
+							completely: 14400,
+							count: 25,
+						},
+					]
+				})
 			}
 		)
 		vi.stubGlobal('fetch', fetchMock)
@@ -361,22 +402,31 @@ describe('game detail endpoint', () => {
 				},
 			},
 		})
+		const igdbRequests = fetchMock.mock.calls.filter(([url]) =>
+			String(url).includes('api.igdb.com')
+		)
+		expect(igdbRequests).toHaveLength(1)
+		expect(String(igdbRequests[0][0]).endsWith('/multiquery')).toBe(true)
 	})
 
 	it('returns null Time to Beat data when IGDB has no record', async () => {
 		stubCache()
-		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-			const url = String(input)
-			if (url.includes('oauth2/token')) {
-				return Response.json({
-					access_token: 'empty-time-token',
-					expires_in: 3600,
-				})
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
+					return Response.json({
+						access_token: 'empty-time-token',
+						expires_in: 3600,
+					})
+				}
+				return igdbResponse(url, init, (query) =>
+					query.includes('where id = 43;')
+						? [{ id: 43, name: 'No estimate' }]
+						: []
+				)
 			}
-			return url.endsWith('/games')
-				? Response.json([{ id: 43, name: 'No estimate' }])
-				: Response.json([])
-		})
+		)
 		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
@@ -396,18 +446,22 @@ describe('game detail endpoint', () => {
 		const errorSpy = vi
 			.spyOn(console, 'error')
 			.mockImplementation(() => undefined)
-		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-			const url = String(input)
-			if (url.includes('oauth2/token')) {
-				return Response.json({
-					access_token: 'failed-time-token',
-					expires_in: 3600,
-				})
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
+					return Response.json({
+						access_token: 'failed-time-token',
+						expires_in: 3600,
+					})
+				}
+				return igdbResponse(url, init, (query) =>
+					query.includes('where id = 46;')
+						? [{ id: 46, name: 'Available details' }]
+						: new Response(null, { status: 403 })
+				)
 			}
-			return url.endsWith('/games')
-				? Response.json([{ id: 46, name: 'Available details' }])
-				: new Response(null, { status: 503 })
-		})
+		)
 		vi.stubGlobal('fetch', fetchMock)
 
 		const response = await worker.fetch(
@@ -426,12 +480,45 @@ describe('game detail endpoint', () => {
 		)
 	})
 
+	it('returns a gateway error when the game detail query fails', async () => {
+		stubCache()
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) =>
+				String(input).includes('oauth2/token')
+					? Response.json({
+							access_token: 'failed-game-token',
+							expires_in: 3600,
+						})
+					: igdbResponse(String(input), init, (query) =>
+							query.includes('where id = 47;')
+								? new Response(null, { status: 403 })
+								: []
+						)
+		)
+		vi.stubGlobal('fetch', fetchMock)
+
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/games/47'),
+			{ ...testEnv, TWITCH_CLIENT_ID: 'failed-game-test' },
+			createExecutionContext()
+		)
+
+		expect(response.status).toBe(502)
+		expect(await response.json()).toEqual({
+			error: 'Unable to retrieve game details',
+		})
+	})
+
 	it('returns 404 when IGDB has no matching game', async () => {
 		stubCache()
-		const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-			String(input).includes('oauth2/token')
-				? Response.json({ access_token: 'missing-token', expires_in: 3600 })
-				: Response.json([])
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) =>
+				String(input).includes('oauth2/token')
+					? Response.json({
+							access_token: 'missing-token',
+							expires_in: 3600,
+						})
+					: igdbResponse(String(input), init, () => [])
 		)
 		vi.stubGlobal('fetch', fetchMock)
 
