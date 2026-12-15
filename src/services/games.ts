@@ -1,17 +1,14 @@
-import type { Env, Game, TimeToBeat } from '../types'
-import { queryGameTimeToBeats, queryGames } from './igdb'
-
-const SEARCH_FIELDS = 'id, name, slug, cover.url, first_release_date, rating'
-const DETAIL_FIELDS =
-	'id, name, slug, summary, storyline, cover.url, artworks.url, screenshots.url, first_release_date, rating, rating_count, genres.name, platforms.name, game_modes.name, themes.name, involved_companies.company.name, involved_companies.developer, involved_companies.publisher'
-const TIME_TO_BEAT_FIELDS = 'game_id, hastily, normally, completely, count'
-
-function escapeApicalypseString(value: string): string {
-	return value
-		.replace(/\\/g, '\\\\')
-		.replace(/"/g, '\\"')
-		.replace(/[\u0000-\u001f\u007f]/g, ' ')
-}
+import type { Env, TimeToBeat } from '../types'
+import {
+	assertValidGame,
+	assertValidGameTimeToBeat,
+	DETAIL_GAME_FIELDS,
+	GAME_TIME_TO_BEAT_FIELDS,
+	getIGDBClient,
+	SEARCH_GAME_FIELDS,
+	type GameDetails,
+	type SearchGame,
+} from './igdb'
 
 function normalizeSearchSlug(value: string): string {
 	return value
@@ -22,27 +19,22 @@ function normalizeSearchSlug(value: string): string {
 		.replace(/^-|-$/g, '')
 }
 
-export async function searchGames(query: string, env: Env): Promise<Game[]> {
-	const escapedQuery = escapeApicalypseString(query)
+export async function searchGames(
+	query: string,
+	env: Env
+): Promise<SearchGame[]> {
+	const igdb = getIGDBClient(env)
 	const slug = normalizeSearchSlug(query)
 	const [exact, slugPrefix, relevance] = await Promise.allSettled([
-		queryGames(
-			'games',
-			`where name = "${escapedQuery}"; fields ${SEARCH_FIELDS};`,
-			env
-		),
+		igdb.games
+			.select(...SEARCH_GAME_FIELDS)
+			.where((game) => game.name.eq(query)),
 		slug
-			? queryGames(
-					'games',
-					`where slug ~ "${escapeApicalypseString(slug)}"*; fields ${SEARCH_FIELDS};`,
-					env
-				)
-			: Promise.resolve([]),
-		queryGames(
-			'games',
-			`search "${escapedQuery}"; fields ${SEARCH_FIELDS};`,
-			env
-		),
+			? igdb.games
+					.select(...SEARCH_GAME_FIELDS)
+					.where((game) => game.slug.startsWith(slug))
+			: Promise.resolve([] as SearchGame[]),
+		igdb.games.select(...SEARCH_GAME_FIELDS).search(query),
 	])
 
 	if (exact.status === 'rejected') {
@@ -62,17 +54,22 @@ export async function searchGames(query: string, env: Env): Promise<Game[]> {
 		throw new Error('Unable to complete the IGDB game search')
 	}
 
-	const games = new Map<number, Game>()
+	const games = new Map<number, SearchGame>()
 	if (exact.status === 'fulfilled') {
-		for (const game of exact.value) games.set(game.id, game)
+		for (const game of exact.value) {
+			assertValidGame(game)
+			games.set(game.id, game)
+		}
 	}
 	if (slugPrefix.status === 'fulfilled') {
 		for (const game of slugPrefix.value) {
+			assertValidGame(game)
 			if (!games.has(game.id)) games.set(game.id, game)
 		}
 	}
 	if (relevance.status === 'fulfilled') {
 		for (const game of relevance.value) {
+			assertValidGame(game)
 			if (!games.has(game.id)) games.set(game.id, game)
 		}
 	}
@@ -82,22 +79,23 @@ export async function searchGames(query: string, env: Env): Promise<Game[]> {
 	)
 }
 
-export async function getGame(id: number, env: Env): Promise<Game | undefined> {
-	const [game] = await queryGames(
-		'games',
-		`where id = ${id}; fields ${DETAIL_FIELDS}; limit 1;`,
-		env
-	)
+export async function getGame(
+	id: number,
+	env: Env
+): Promise<(GameDetails & { time_to_beat: TimeToBeat | null }) | undefined> {
+	const igdb = getIGDBClient(env)
+	const game = await igdb.games.select(...DETAIL_GAME_FIELDS).findById(id)
+	if (game) assertValidGame(game)
 	if (!game) return undefined
 
 	let timeToBeat: TimeToBeat | null = null
 	try {
-		const [record] = await queryGameTimeToBeats(
-			'game_time_to_beats',
-			`where game_id = ${id}; fields ${TIME_TO_BEAT_FIELDS}; limit 1;`,
-			env
-		)
+		const record = await igdb.game_time_to_beats
+			.select(...GAME_TIME_TO_BEAT_FIELDS)
+			.where((time) => time.game_id.eq(id))
+			.first()
 		if (record) {
+			assertValidGameTimeToBeat(record)
 			timeToBeat = {
 				hastily: record.hastily ?? null,
 				normally: record.normally ?? null,
