@@ -28,13 +28,22 @@ export async function searchGames(
 	const [exact, slugPrefix, relevance] = await Promise.allSettled([
 		igdb.games
 			.select(...SEARCH_GAME_FIELDS)
-			.where((game) => game.name.eq(query)),
+			.where((game) =>
+				game.name.eq(query).and(game.version_parent.isNull())
+			),
 		slug
 			? igdb.games
 					.select(...SEARCH_GAME_FIELDS)
-					.where((game) => game.slug.startsWith(slug))
+					.where((game) =>
+						game.slug
+							.startsWith(slug)
+							.and(game.version_parent.isNull())
+					)
 			: Promise.resolve([] as SearchGame[]),
-		igdb.games.select(...SEARCH_GAME_FIELDS).search(query),
+		igdb.games
+			.select(...SEARCH_GAME_FIELDS)
+			.search(query)
+			.where((game) => game.version_parent.isNull()),
 	])
 
 	if (exact.status === 'rejected') {
