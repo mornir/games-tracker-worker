@@ -28,13 +28,34 @@ export async function searchGames(
 	const [exact, slugPrefix, relevance] = await Promise.allSettled([
 		igdb.games
 			.select(...SEARCH_GAME_FIELDS)
-			.where((game) => game.name.eq(query)),
+			.where((game) =>
+				game.name
+					.eq(query)
+					.and(
+						game.version_parent.isNull(),
+						game.game_type.type.ne('Pack / Addon')
+					)
+			),
 		slug
 			? igdb.games
 					.select(...SEARCH_GAME_FIELDS)
-					.where((game) => game.slug.startsWith(slug))
+					.where((game) =>
+						game.slug
+							.startsWith(slug)
+							.and(
+								game.version_parent.isNull(),
+								game.game_type.type.ne('Pack / Addon')
+							)
+					)
 			: Promise.resolve([] as SearchGame[]),
-		igdb.games.select(...SEARCH_GAME_FIELDS).search(query),
+		igdb.games
+			.select(...SEARCH_GAME_FIELDS)
+			.search(query)
+			.where((game) =>
+				game.version_parent
+					.isNull()
+					.and(game.game_type.type.ne('Pack / Addon'))
+			),
 	])
 
 	if (exact.status === 'rejected') {
