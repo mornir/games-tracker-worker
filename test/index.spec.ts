@@ -107,14 +107,19 @@ describe('game search endpoint', () => {
 		expect(relevanceQuery).toBeDefined()
 		const escapedQuery = 'zelda\\"\\\\'
 		expect(exactAndSlugQuery).toContain(
-			`where name = "${escapedQuery}" & version_parent = null;`
+			`where name = "${escapedQuery}" & version_parent = null & game_type.type != "Pack / Addon";`
 		)
 		expect(exactAndSlugQuery.match(/version_parent = null/g)).toHaveLength(2)
+		expect(exactAndSlugQuery.match(/game_type\.type != "Pack \/ Addon"/g)).toHaveLength(
+			2
+		)
 		expect(exactAndSlugQuery).toContain(
-			'where slug ~ "zelda"* & version_parent = null;'
+			'where slug ~ "zelda"* & version_parent = null & game_type.type != "Pack / Addon";'
 		)
 		expect(relevanceQuery).toContain(`search "${escapedQuery}";`)
-		expect(relevanceQuery).toContain('version_parent = null;')
+		expect(relevanceQuery).toContain(
+			'version_parent = null & game_type.type != "Pack / Addon";'
+		)
 		expect(relevanceQuery).toContain(
 			'fields name,slug,cover.url,first_release_date,rating;'
 		)

@@ -29,7 +29,12 @@ export async function searchGames(
 		igdb.games
 			.select(...SEARCH_GAME_FIELDS)
 			.where((game) =>
-				game.name.eq(query).and(game.version_parent.isNull())
+				game.name
+					.eq(query)
+					.and(
+						game.version_parent.isNull(),
+						game.game_type.type.ne('Pack / Addon')
+					)
 			),
 		slug
 			? igdb.games
@@ -37,13 +42,20 @@ export async function searchGames(
 					.where((game) =>
 						game.slug
 							.startsWith(slug)
-							.and(game.version_parent.isNull())
+							.and(
+								game.version_parent.isNull(),
+								game.game_type.type.ne('Pack / Addon')
+							)
 					)
 			: Promise.resolve([] as SearchGame[]),
 		igdb.games
 			.select(...SEARCH_GAME_FIELDS)
 			.search(query)
-			.where((game) => game.version_parent.isNull()),
+			.where((game) =>
+				game.version_parent
+					.isNull()
+					.and(game.game_type.type.ne('Pack / Addon'))
+			),
 	])
 
 	if (exact.status === 'rejected') {
