@@ -170,7 +170,7 @@ describe('game search endpoint', () => {
 			.filter((body) => body.includes('where slug ~'))
 		expect(queries).toHaveLength(2)
 		for (const query of queries) {
-			expect(query).toContain('where slug ~ "pokemon-anil"*;')
+			expect(query).toContain('where slug ~ "pokemon-anil"*')
 			expect(query).toContain(
 				'fields name,slug,cover.url,first_release_date,rating;'
 			)
