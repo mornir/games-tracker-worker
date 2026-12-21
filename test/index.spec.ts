@@ -103,7 +103,9 @@ describe('game search endpoint', () => {
 			body.includes('query games')
 		)
 		const relevanceQuery = queries.find((body) => body.includes('search "'))
-		expect(exactAndSlugQuery).toBeDefined()
+		if (exactAndSlugQuery === undefined) {
+			throw new Error('Expected exact and slug queries to be combined')
+		}
 		expect(relevanceQuery).toBeDefined()
 		const escapedQuery = 'zelda\\"\\\\'
 		expect(exactAndSlugQuery).toContain(
