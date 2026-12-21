@@ -23,6 +23,7 @@ export const DETAIL_GAME_FIELDS = defineSelection(
 	'storyline',
 	'cover.url',
 	'artworks.url',
+	'artworks.image_type.id',
 	'screenshots.url',
 	'first_release_date',
 	'rating',
@@ -122,3 +123,62 @@ export function assertValidGameTimeToBeat(value: unknown): void {
 		)
 	}
 }
+
+export const IMAGE_TYPES = [
+	{
+		id: 1,
+		name: 'Artwork',
+	},
+	{
+		id: 2,
+		name: 'Key art without logo',
+	},
+	{
+		id: 3,
+		name: 'Key art with logo',
+	},
+	{
+		id: 4,
+		name: 'Concept art',
+	},
+	{
+		id: 5,
+		name: 'Game logo (white)',
+	},
+	{
+		id: 6,
+		name: 'Game logo (black)',
+	},
+	{
+		id: 7,
+		name: 'Game logo (color)',
+	},
+	{
+		id: 8,
+		name: 'Main cover',
+	},
+	{
+		id: 9,
+		name: 'Historical cover',
+	},
+	{
+		id: 10,
+		name: 'Alternative cover',
+	},
+	{
+		id: 11,
+		name: 'Square cover',
+	},
+	{
+		id: 12,
+		name: 'Infographic',
+	},
+	{
+		id: 14,
+		name: 'Historical logo',
+	},
+	{
+		id: 15,
+		name: 'Historical icon',
+	},
+]

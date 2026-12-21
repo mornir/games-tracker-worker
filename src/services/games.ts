@@ -5,10 +5,18 @@ import {
 	DETAIL_GAME_FIELDS,
 	GAME_TIME_TO_BEAT_FIELDS,
 	getIGDBClient,
+	IMAGE_TYPES,
 	SEARCH_GAME_FIELDS,
 	type GameDetails,
 	type SearchGame,
 } from './igdb'
+
+const KEY_ART_WITHOUT_LOGO_IMAGE_TYPE_ID = 2
+const NON_LOGO_IMAGE_TYPE_IDS = new Set(
+	IMAGE_TYPES.filter(({ name }) => !name.toLowerCase().includes('logo')).map(
+		({ id }) => id
+	)
+)
 
 function normalizeSearchSlug(value: string): string {
 	return value
@@ -17,6 +25,25 @@ function normalizeSearchSlug(value: string): string {
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, '-')
 		.replace(/^-|-$/g, '')
+}
+
+function getBackdrop(game: GameDetails): string | null {
+	const keyArt = game.artworks?.find(
+		({ image_type, url }) =>
+			image_type?.id === KEY_ART_WITHOUT_LOGO_IMAGE_TYPE_ID && Boolean(url)
+	)
+	if (keyArt?.url) return keyArt.url
+
+	const artwork = game.artworks?.find(
+		({ image_type, url }) =>
+			Boolean(url) &&
+			image_type?.id != null &&
+			image_type.id !== KEY_ART_WITHOUT_LOGO_IMAGE_TYPE_ID &&
+			NON_LOGO_IMAGE_TYPE_IDS.has(image_type.id)
+	)
+	if (artwork?.url) return artwork.url
+
+	return game.screenshots?.find(({ url }) => Boolean(url))?.url ?? null
 }
 
 export async function searchGames(
@@ -52,9 +79,7 @@ export async function searchGames(
 			.select(...SEARCH_GAME_FIELDS)
 			.search(query)
 			.where((game) =>
-				game.version_parent
-					.isNull()
-					.and(game.game_type.type.ne('Pack / Addon'))
+				game.version_parent.isNull().and(game.game_type.type.ne('Pack / Addon'))
 			),
 	])
 
@@ -103,7 +128,13 @@ export async function searchGames(
 export async function getGame(
 	id: number,
 	env: Env
-): Promise<(GameDetails & { time_to_beat: TimeToBeat | null }) | undefined> {
+): Promise<
+	| (GameDetails & {
+			time_to_beat: TimeToBeat | null
+			backdrop: string | null
+	  })
+	| undefined
+> {
 	const igdb = getIGDBClient(env)
 	const [gameResult, timeToBeatResult] = await Promise.allSettled([
 		igdb.games.select(...DETAIL_GAME_FIELDS).findById(id),
@@ -137,5 +168,5 @@ export async function getGame(
 		console.error(`IGDB game time to beat request failed for game ${id}`, error)
 	}
 
-	return { ...game, time_to_beat: timeToBeat }
+	return { ...game, time_to_beat: timeToBeat, backdrop: getBackdrop(game) }
 }
