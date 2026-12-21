@@ -103,7 +103,9 @@ describe('game search endpoint', () => {
 			body.includes('query games')
 		)
 		const relevanceQuery = queries.find((body) => body.includes('search "'))
-		expect(exactAndSlugQuery).toBeDefined()
+		if (exactAndSlugQuery === undefined) {
+			throw new Error('Expected exact and slug queries to be combined')
+		}
 		expect(relevanceQuery).toBeDefined()
 		const escapedQuery = 'zelda\\"\\\\'
 		expect(exactAndSlugQuery).toContain(
@@ -170,7 +172,7 @@ describe('game search endpoint', () => {
 			.filter((body) => body.includes('where slug ~'))
 		expect(queries).toHaveLength(2)
 		for (const query of queries) {
-			expect(query).toContain('where slug ~ "pokemon-anil"*;')
+			expect(query).toContain('where slug ~ "pokemon-anil"*')
 			expect(query).toContain(
 				'fields name,slug,cover.url,first_release_date,rating;'
 			)
@@ -372,6 +374,7 @@ describe('game detail endpoint', () => {
 					if (query.includes('where id = 42;')) {
 						expect(query).toContain('fields name,slug,summary')
 						expect(query).toContain('involved_companies.company.name')
+						expect(query).toContain('artworks.image_type.id')
 						return [{ id: 42, name: 'Test game', summary: 'Details' }]
 					}
 
@@ -405,6 +408,7 @@ describe('game detail endpoint', () => {
 				id: 42,
 				name: 'Test game',
 				summary: 'Details',
+				backdrop: null,
 				time_to_beat: {
 					hastily: 3600,
 					normally: 7200,
@@ -418,6 +422,84 @@ describe('game detail endpoint', () => {
 		)
 		expect(igdbRequests).toHaveLength(1)
 		expect(String(igdbRequests[0][0]).endsWith('/multiquery')).toBe(true)
+	})
+
+	it.each([
+		{
+			description: 'prefers key art over an earlier recognized artwork',
+			artworks: [
+				{ url: 'missing-type' },
+				{ url: 'unknown-type', image_type: { id: 999 } },
+				{ url: 'white-logo', image_type: { id: 5 } },
+				{ url: 'key-art-with-logo', image_type: { id: 3 } },
+				{ url: 'artwork-first', image_type: { id: 1 } },
+				{ url: 'key-art', image_type: { id: 2 } },
+				{ url: 'key-art-later', image_type: { id: 2 } },
+			],
+			screenshots: [{ url: 'screenshot' }],
+			expectedBackdrop: 'key-art',
+		},
+		{
+			description: 'falls back to the first non-logo artwork without key art',
+			artworks: [
+				{ url: 'alternative-cover', image_type: { id: 10 } },
+				{ url: 'artwork-later', image_type: { id: 1 } },
+			],
+			screenshots: [{ url: 'screenshot' }],
+			expectedBackdrop: 'alternative-cover',
+		},
+		{
+			description: 'falls back to the first screenshot if no artwork qualifies',
+			artworks: [
+				{ url: 'black-logo', image_type: { id: 6 } },
+				{ url: 'historical-logo', image_type: { id: 14 } },
+				{ url: 'unknown-type', image_type: { id: 999 } },
+			],
+			screenshots: [{ url: 'screenshot-first' }, { url: 'screenshot-later' }],
+			expectedBackdrop: 'screenshot-first',
+		},
+		{
+			description: 'returns null if no artwork or screenshot is available',
+			artworks: [],
+			screenshots: [],
+			expectedBackdrop: null,
+		},
+	])('selects a backdrop: $description', async ({
+		artworks,
+		screenshots,
+		expectedBackdrop,
+	}) => {
+		stubCache()
+		const fetchMock = vi.fn(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = String(input)
+				if (url.includes('oauth2/token')) {
+					return Response.json({
+						access_token: 'backdrop-token',
+						expires_in: 3600,
+					})
+				}
+				return igdbResponse(url, init, (query) =>
+					query.includes('where id = 42;')
+						? [{ id: 42, name: 'Backdrop game', artworks, screenshots }]
+						: []
+				)
+			}
+		)
+		vi.stubGlobal('fetch', fetchMock)
+
+		const response = await worker.fetch(
+			new IncomingRequest('https://example.com/games/42'),
+			{
+				...testEnv,
+				TWITCH_CLIENT_ID: `backdrop-${expectedBackdrop ?? 'none'}`,
+			},
+			createExecutionContext()
+		)
+
+		expect(response.status).toBe(200)
+		const body = await response.json<{ game: { backdrop: string | null } }>()
+		expect(body.game.backdrop).toBe(expectedBackdrop)
 	})
 
 	it('returns null Time to Beat data when IGDB has no record', async () => {
@@ -448,7 +530,12 @@ describe('game detail endpoint', () => {
 
 		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({
-			game: { id: 43, name: 'No estimate', time_to_beat: null },
+			game: {
+				id: 43,
+				name: 'No estimate',
+				time_to_beat: null,
+				backdrop: null,
+			},
 		})
 	})
 
@@ -483,7 +570,12 @@ describe('game detail endpoint', () => {
 
 		expect(response.status).toBe(200)
 		expect(await response.json()).toEqual({
-			game: { id: 46, name: 'Available details', time_to_beat: null },
+			game: {
+				id: 46,
+				name: 'Available details',
+				time_to_beat: null,
+				backdrop: null,
+			},
 		})
 		expect(errorSpy).toHaveBeenCalledWith(
 			'IGDB game time to beat request failed for game 46',
