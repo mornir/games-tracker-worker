@@ -25,5 +25,5 @@
 		"singleQuote": true,
 		"trailingComma": "es5"
 	},
-	"packageManager": "pnpm@12.28.0"
+	"packageManager": "pnpm@12.30.1"
 }
