@@ -1,4 +1,4 @@
-import type { Env, TimeToBeat } from '../types'
+import type { Env } from '../types'
 import { GameStatus, GameType, Theme, or } from 'igdb-kit'
 import {
 	assertValidGame,
@@ -10,6 +10,7 @@ import {
 	SEARCH_GAME_FIELDS,
 	type GameDetails,
 	type SearchGame,
+	type TimeToBeat,
 } from './igdb'
 
 const KEY_ART_WITHOUT_LOGO_IMAGE_TYPE_ID = 2
@@ -82,10 +83,7 @@ export async function searchGames(
 							.startsWith(slug)
 							.and(
 								game.version_parent.isNull(),
-								game.game_type.notIn(
-									GameType.Bundle,
-									GameType.PackAddon
-								),
+								game.game_type.notIn(GameType.Bundle, GameType.PackAddon),
 								or(
 									game.game_status.isNull(),
 									game.game_status.notIn(
@@ -108,10 +106,7 @@ export async function searchGames(
 					.and(
 						or(
 							game.game_type.isNull(),
-							game.game_type.notIn(
-								GameType.Bundle,
-								GameType.PackAddon
-							)
+							game.game_type.notIn(GameType.Bundle, GameType.PackAddon)
 						),
 						or(
 							game.game_status.isNull(),
