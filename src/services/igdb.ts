@@ -1,6 +1,7 @@
 import {
 	createIGDB,
 	defineSelection,
+	memoryTokenStore,
 	type IGDBClient,
 	type ResultOf,
 } from 'igdb-kit'
@@ -49,33 +50,14 @@ export const GAME_TIME_TO_BEAT_FIELDS = defineSelection(
 export type SearchGame = ResultOf<typeof SEARCH_GAME_FIELDS>
 export type GameDetails = ResultOf<typeof DETAIL_GAME_FIELDS>
 
-let cachedClient:
-	| {
-			clientId: string
-			clientSecret: string
-			client: IGDBClient
-	  }
-	| undefined
+const tokenStore = memoryTokenStore()
 
 export function getIGDBClient(env: Env): IGDBClient {
-	if (
-		cachedClient?.clientId === env.TWITCH_CLIENT_ID &&
-		cachedClient.clientSecret === env.TWITCH_CLIENT_SECRET
-	) {
-		return cachedClient.client
-	}
-
-	const client = createIGDB({
+	return createIGDB({
 		clientId: env.TWITCH_CLIENT_ID,
 		clientSecret: env.TWITCH_CLIENT_SECRET,
-		fetch: (input, init) => globalThis.fetch(input, init),
+		tokenStore,
 	})
-	cachedClient = {
-		clientId: env.TWITCH_CLIENT_ID,
-		clientSecret: env.TWITCH_CLIENT_SECRET,
-		client,
-	}
-	return client
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
