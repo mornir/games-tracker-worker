@@ -17,7 +17,7 @@
 		"wrangler": "^4.177.0"
 	},
 	"dependencies": {
-		"igdb-kit": "^0.12.5",
+		"igdb-kit": "^0.13.1",
 		"openai": "^7.82.1"
 	},
 	"prettier": {
@@ -25,5 +25,5 @@
 		"singleQuote": true,
 		"trailingComma": "es5"
 	},
-	"packageManager": "pnpm@12.30.1"
+	"packageManager": "pnpm@12.31.0"
 }
