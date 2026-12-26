@@ -1,4 +1,5 @@
 import type { Env, TimeToBeat } from '../types'
+import { GameStatus, GameType, Theme, or } from 'igdb-kit'
 import {
 	assertValidGame,
 	assertValidGameTimeToBeat,
@@ -60,7 +61,17 @@ export async function searchGames(
 					.eq(query)
 					.and(
 						game.version_parent.isNull(),
-						game.game_type.type.ne('Pack / Addon')
+						game.game_type.notIn(GameType.Bundle, GameType.PackAddon),
+						or(
+							game.game_status.isNull(),
+							game.game_status.notIn(
+								GameStatus.Offline,
+								GameStatus.Cancelled,
+								GameStatus.Rumored,
+								GameStatus.Delisted
+							)
+						),
+						game.themes.none(Theme.Erotic)
 					)
 			),
 		slug
@@ -71,7 +82,20 @@ export async function searchGames(
 							.startsWith(slug)
 							.and(
 								game.version_parent.isNull(),
-								game.game_type.type.ne('Pack / Addon')
+								game.game_type.notIn(
+									GameType.Bundle,
+									GameType.PackAddon
+								),
+								or(
+									game.game_status.isNull(),
+									game.game_status.notIn(
+										GameStatus.Offline,
+										GameStatus.Cancelled,
+										GameStatus.Rumored,
+										GameStatus.Delisted
+									)
+								),
+								game.themes.none(Theme.Erotic)
 							)
 					)
 			: Promise.resolve([] as SearchGame[]),
@@ -79,7 +103,27 @@ export async function searchGames(
 			.select(...SEARCH_GAME_FIELDS)
 			.search(query)
 			.where((game) =>
-				game.version_parent.isNull().and(game.game_type.type.ne('Pack / Addon'))
+				game.version_parent
+					.isNull()
+					.and(
+						or(
+							game.game_type.isNull(),
+							game.game_type.notIn(
+								GameType.Bundle,
+								GameType.PackAddon
+							)
+						),
+						or(
+							game.game_status.isNull(),
+							game.game_status.notIn(
+								GameStatus.Offline,
+								GameStatus.Cancelled,
+								GameStatus.Rumored,
+								GameStatus.Delisted
+							)
+						),
+						game.themes.none(Theme.Erotic)
+					)
 			),
 	])
 
