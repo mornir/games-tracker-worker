@@ -1,10 +1,24 @@
 import {
 	createIGDB,
 	defineSelection,
+	memoryTokenStore,
 	type IGDBClient,
 	type ResultOf,
 } from 'igdb-kit'
 import type { Env } from '../types'
+
+export const TIME_TO_BEAT_FIELDS = [
+	'hastily',
+	'normally',
+	'completely',
+	'count',
+] as const
+
+export type TimeToBeatField = (typeof TIME_TO_BEAT_FIELDS)[number]
+
+export type TimeToBeat = {
+	[K in TimeToBeatField]: number | null
+}
 
 export const SEARCH_GAME_FIELDS = defineSelection(
 	'games',
@@ -40,42 +54,20 @@ export const DETAIL_GAME_FIELDS = defineSelection(
 export const GAME_TIME_TO_BEAT_FIELDS = defineSelection(
 	'game_time_to_beats',
 	'game_id',
-	'hastily',
-	'normally',
-	'completely',
-	'count'
+	...TIME_TO_BEAT_FIELDS
 )
 
 export type SearchGame = ResultOf<typeof SEARCH_GAME_FIELDS>
 export type GameDetails = ResultOf<typeof DETAIL_GAME_FIELDS>
 
-let cachedClient:
-	| {
-			clientId: string
-			clientSecret: string
-			client: IGDBClient
-	  }
-	| undefined
+const tokenStore = memoryTokenStore()
 
 export function getIGDBClient(env: Env): IGDBClient {
-	if (
-		cachedClient?.clientId === env.TWITCH_CLIENT_ID &&
-		cachedClient.clientSecret === env.TWITCH_CLIENT_SECRET
-	) {
-		return cachedClient.client
-	}
-
-	const client = createIGDB({
+	return createIGDB({
 		clientId: env.TWITCH_CLIENT_ID,
 		clientSecret: env.TWITCH_CLIENT_SECRET,
-		fetch: (input, init) => globalThis.fetch(input, init),
+		tokenStore,
 	})
-	cachedClient = {
-		clientId: env.TWITCH_CLIENT_ID,
-		clientSecret: env.TWITCH_CLIENT_SECRET,
-		client,
-	}
-	return client
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -92,7 +84,7 @@ function isGame(value: unknown): value is { id: number } {
 
 function isOptionalIntegerField(
 	value: Record<string, unknown>,
-	field: 'hastily' | 'normally' | 'completely' | 'count'
+	field: TimeToBeatField
 ): boolean {
 	if (!(field in value)) return true
 	const fieldValue = value[field]
@@ -113,10 +105,7 @@ export function assertValidGameTimeToBeat(value: unknown): void {
 		!isRecord(value) ||
 		typeof value.game_id !== 'number' ||
 		!Number.isSafeInteger(value.game_id) ||
-		!isOptionalIntegerField(value, 'hastily') ||
-		!isOptionalIntegerField(value, 'normally') ||
-		!isOptionalIntegerField(value, 'completely') ||
-		!isOptionalIntegerField(value, 'count')
+		!TIME_TO_BEAT_FIELDS.every((field) => isOptionalIntegerField(value, field))
 	) {
 		throw new Error(
 			'IGDB game_time_to_beats response did not contain valid results'

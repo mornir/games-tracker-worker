@@ -60,3 +60,7 @@ If the application uses Durable Objects or Workflows, refer to the relevant best
 
 - Durable Objects: https://developers.cloudflare.com/durable-objects/best-practices/rules-of-durable-objects/
 - Workflows: https://developers.cloudflare.com/workflows/build/rules-of-workflows/
+
+# IGDB
+
+IGDB goes through igdb-kit. Before writing or changing code that uses it, read node_modules/igdb-kit/llms.txt, then the guide it names for the task.
